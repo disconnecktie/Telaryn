@@ -517,8 +517,12 @@ html[data-theme="light"] .project-selection-empty {
 }
 
 @media (max-width: 560px) {
-  .project-detail-tabs {
-    grid-template-columns: 1fr;
+  .project-detail-tabs button {
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
   }
 
   .project-ticket-section .section-header {
@@ -831,22 +835,7 @@ html[data-theme="light"] .project-selection-empty {
 }
 
 @media (max-width: 700px) {
-  .project-header-buttons {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    width: 100%;
-    gap: 7px;
-  }
-
-  .project-header-buttons > button {
-    width: 100%;
-    min-width: 0;
-    min-height: 38px;
-    padding: 7px 6px;
-    font-size: 11px;
-  }
-
-  .project-action-label-full {
+   .project-action-label-full {
     display: none;
   }
 
@@ -869,13 +858,7 @@ html[data-theme="light"] .project-selection-empty {
   }
 }
 
-@media (max-width: 560px) {
-  .project-detail-tabs.archived {
-    grid-template-columns: 1fr;
-  }
-}
-
-/* Archive classification stays compact in the navigator and explicit at decision time. */
+ /* Archive classification stays compact in the navigator and explicit at decision time. */
 .project-archive-filters {
   margin: 12px 0 0;
   border: 0;
@@ -1562,3 +1545,49 @@ html[data-theme] .project-public-reference {
 /* User-initiated Project JSON export remains available on archived Projects. */
 .project-export-control { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .project-export-error { color: var(--danger-text, #d74444); font-size: 0.8rem; margin: 0.35rem 0 0; max-width: 20rem; }
+
+/* Keep project actions scoped to the existing theme and responsive toolbar. */
+html[data-theme] .project-header-buttons .secondary-button {
+  background: var(--mobile-surface, var(--surface-color, transparent));
+  color: var(--mobile-text, inherit);
+  border-color: var(--mobile-border, var(--border-color, #8793a0));
+}
+
+html[data-theme="dark"] .project-header-buttons .project-archive-button {
+  color: #f1a7a7;
+  border-color: #a96464;
+}
+
+html[data-theme="light"] .project-header-buttons .project-archive-button,
+html[data-theme="kruszynko"] .project-header-buttons .project-archive-button {
+  color: #8b3f3f;
+  border-color: #c9a1a1;
+}
+
+@media (max-width: 700px) {
+  .project-detail-actions {
+    width: 100%;
+    min-width: 0;
+    align-items: stretch;
+  }
+
+  .project-header-buttons {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+    gap: 7px;
+  }
+
+  .project-header-buttons .secondary-button {
+    width: 100%;
+    min-width: 0;
+    min-height: 44px;
+    padding: 7px 6px;
+    font-size: 12px;
+    overflow-wrap: anywhere;
+  }
+
+  .project-export-control {
+    align-items: stretch;
+  }
+}

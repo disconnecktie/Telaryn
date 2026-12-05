@@ -53,6 +53,9 @@ def _conflicts(items):
     scalar = {"title", "description", "priority", "ticket_type", "project_description",
               "project_purpose", "project_why_it_matters", "project_target_date"}
     for item in items:
+        # Each create proposal owns a new Ticket, not fields on its parent Project.
+        if item.proposal_type == ProjectReviewProposalType.CREATE_TICKET.value:
+            continue
         kind = "ticket" if item.target_ticket_id is not None else "project"
         target = item.target_ticket_id or item.target_project_id
         for field, value in item.candidate_changes.items():

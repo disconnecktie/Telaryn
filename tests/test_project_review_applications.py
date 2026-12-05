@@ -13,7 +13,9 @@ from app.models.project_review_attempt import ProjectReviewAttempt, ProjectRevie
 from app.models.project_review_proposal_decision import ProjectReviewProposalDecision, ProjectReviewProposalDecisionValue
 from app.models.ticket import Ticket, TicketStatus
 from app.models.ticket_activity_event import TicketActivityEvent
-from app.services.project_review_applications import apply_approved_proposals, preview_application
+from app.services.project_review_applications import _conflicts, apply_approved_proposals, preview_application
+from types import SimpleNamespace
+
 from app.services.workspaces import get_or_create_bootstrap_workspace
 
 
@@ -102,6 +104,61 @@ class ProjectReviewApplicationTests(unittest.TestCase):
             )
         self.assertIsNone(self.decision.application_id)
         self.assertIsNone(self.db.scalar(select(TicketActivityEvent)))
+
+    def test_five_independent_ticket_creations_apply_atomically(self):
+        template = self.attempt.result["proposals"][0]
+        proposals = [
+            {**template, "proposal_type": "create_ticket",
+             "summary": f"Create independent ticket {index}",
+             "target_project_id": self.project.id, "target_ticket_id": None,
+             "proposed_changes": {**EMPTY, "title": f"Independent ticket {index}",
+                                  "description": f"Deliver outcome {index}",
+                                  "priority": "medium", "ticket_type": "task"}}
+            for index in range(5)
+        ]
+        self.attempt.result = {**self.attempt.result, "proposals": proposals}
+        for index in range(1, 5):
+            self.db.add(ProjectReviewProposalDecision(
+                review_attempt_id=self.attempt.id, workspace_id=self.workspace.id,
+                project_id=self.project.id,
+                decided_by_user_id=self.workspace.created_by_user_id,
+                proposal_index=index, decision=ProjectReviewProposalDecisionValue.APPROVED,
+            ))
+        self.db.commit()
+        preview = preview_application(self.db, attempt=self.attempt)
+        self.assertTrue(preview.can_apply)
+        self.assertEqual(preview.conflicts, [])
+        self.assertEqual(len(preview.items), 5)
+        application = apply_approved_proposals(
+            self.db, attempt=self.attempt, project=self.project,
+            workspace_id=self.workspace.id,
+            user_id=self.workspace.created_by_user_id,
+            actor_type="user", actor_id=str(self.workspace.created_by_user_id),
+        )
+        self.assertEqual(application.proposal_indexes, list(range(5)))
+        titles = set(self.db.scalars(select(Ticket.title).where(
+            Ticket.project_id == self.project.id)).all())
+        self.assertEqual(titles, {"Build fence"} | {
+            f"Independent ticket {index}" for index in range(5)})
+        self.assertFalse(preview_application(self.db, attempt=self.attempt).can_apply)
+
+    def test_conflicts_still_block_edits_to_same_existing_entity(self):
+        def item(index, kind, ticket_id, changes):
+            return SimpleNamespace(proposal_index=index, proposal_type=kind,
+                                   target_ticket_id=ticket_id,
+                                   target_project_id=self.project.id,
+                                   candidate_changes=changes)
+
+        first = item(0, "edit_ticket", self.ticket.id, {"title": "First"})
+        second = item(1, "edit_ticket", self.ticket.id, {"title": "Second"})
+        other = item(2, "edit_ticket", self.ticket.id + 1, {"title": "Other"})
+        self.assertEqual(len(_conflicts([first, second])), 1)
+        self.assertEqual(_conflicts([first, other]), [])
+        project_a = item(0, "update_project_context", None, {"project_purpose": "A"})
+        project_b = item(1, "update_project_context", None, {"project_purpose": "B"})
+        creation = item(2, "create_ticket", None, {"title": "New"})
+        self.assertEqual(len(_conflicts([project_a, project_b, creation])), 1)
+        self.assertEqual(_conflicts([project_a, creation]), [])
 
     def test_preview_contains_exact_approved_candidate(self):
         preview = preview_application(self.db, attempt=self.attempt)

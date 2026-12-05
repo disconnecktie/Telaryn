@@ -679,3 +679,9 @@
 .project-review-private-exclusions li {
   overflow-wrap: anywhere;
 }
+
+.project-review-application button:disabled,
+.project-review-application-actions button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
