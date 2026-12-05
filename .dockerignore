@@ -18,3 +18,5 @@ Thumbs.db
 scripts/local-exports
 coverage
 htmlcov
+
+infra/
