@@ -628,7 +628,7 @@ describe('Telaryn application smoke tests', () => {
     expect(await screen.findByText('5 total tickets')).toBeInTheDocument()
     expect(screen.getByText('3/6')).toBeInTheDocument()
     expect(screen.getByText('4/7')).toBeInTheDocument()
-    expect(screen.getByText('New puzzle engine')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New puzzle engine', level: 3 })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'My Work' }))
     expect(await screen.findByRole('heading', { name: 'Refreshed focus title' })).toBeInTheDocument()
     expect(applyProjectReview).toHaveBeenCalledTimes(1)
