@@ -188,3 +188,36 @@ class ProjectReviewApplicationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_focus_recommendation_preserves_approved_batch_but_ticket_edit_blocks(self):
+        from fastapi import HTTPException
+        from app.services.project_review_context import build_project_review_snapshot
+        from app.services.project_review_proposal_decisions import require_current_review
+        from app.services.project_review_focus import make_recommended_focus
+
+        user_id = self.workspace.created_by_user_id
+        scope = dict(workspace_id=self.workspace.id, user_id=user_id)
+        snapshot = build_project_review_snapshot(self.project, db=self.db, **scope)
+        self.attempt.snapshot = snapshot.model_dump(mode="json")
+        self.attempt.snapshot_version = snapshot.snapshot_version
+        original = self.attempt.result["proposals"][0]
+        self.attempt.result = {**self.attempt.result, "proposals": [original, {
+            **original, "proposal_type": "recommend_current_focus",
+            "summary": "Focus on fence", "proposed_changes": EMPTY,
+        }]}
+        self.db.commit()
+        def check(**options):
+            require_current_review(self.db, attempt=self.attempt, project=self.project, **scope, **options)
+        check(require_planning_state=True)
+        make_recommended_focus(self.db, attempt=self.attempt, proposal_index=1, **scope)
+        check()
+        self.assertTrue(preview_application(self.db, attempt=self.attempt).can_apply)
+        with self.assertRaises(HTTPException):
+            check(require_planning_state=True)
+        application = apply_approved_proposals(
+            self.db, attempt=self.attempt, project=self.project, **scope,
+            actor_type="user", actor_id=str(user_id),
+        )
+        self.assertEqual(application.proposal_indexes, [0])
+        with self.assertRaises(HTTPException):
+            check()

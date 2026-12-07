@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime
 
 from fastapi import HTTPException
+from pydantic import ValidationError
+from app.schemas.project_review import ProjectReviewSnapshotRead, proposal_applicability_version
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -102,6 +104,7 @@ def require_current_review(
     project: Project,
     workspace_id: int,
     user_id: int,
+    require_planning_state: bool = False,
 ) -> None:
     snapshot = build_project_review_snapshot(
         project,
@@ -109,11 +112,22 @@ def require_current_review(
         user_id=user_id,
         db=db,
     )
-    if snapshot.snapshot_version != attempt.snapshot_version:
-        raise HTTPException(
-            status_code=409,
-            detail="This Project Review is out of date. Review Again before making proposal decisions.",
-        )
+    if snapshot.snapshot_version == attempt.snapshot_version:
+        return
+    # A focus/availability change does not alter the authoritative proposal targets.
+    # Old attempts without a valid stored snapshot retain the strict freshness check.
+    if not require_planning_state and attempt.snapshot is not None:
+        try:
+            original = ProjectReviewSnapshotRead.model_validate(attempt.snapshot)
+        except ValidationError:
+            pass
+        else:
+            if proposal_applicability_version(original) == proposal_applicability_version(snapshot):
+                return
+    raise HTTPException(
+        status_code=409,
+        detail="This Project Review is out of date. Review Again before making proposal decisions.",
+    )
 
 
 def list_proposal_decisions(

@@ -2,7 +2,8 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, computed_field
+from app.schemas.project_review import ProjectReviewSnapshotRead, proposal_applicability_version
 
 from app.ai.project_review import ProjectReviewResult
 from app.models.project_review_attempt import ProjectReviewAttemptStatus
@@ -25,3 +26,16 @@ class ProjectReviewAttemptRead(BaseModel):
     created_at: datetime
     started_at: datetime | None
     completed_at: datetime | None
+
+    # Retained snapshot stays server-side; only its derived fingerprint is serialized.
+    snapshot: dict | None = Field(default=None, exclude=True, repr=False)
+
+    @computed_field
+    @property
+    def applicability_version(self) -> str | None:
+        if self.snapshot is None:
+            return None
+        try:
+            return proposal_applicability_version(ProjectReviewSnapshotRead.model_validate(self.snapshot))
+        except ValidationError:
+            return None
