@@ -27,6 +27,7 @@ const BASIS_LABELS = {
 };
 
 const FAILURE_MESSAGES = {
+  incomplete_review: "The AI provider did not complete the review within its output capacity. No partial proposals were saved. Retry the review or narrow its scope.",
   invalid_schema: "Telaryn returned a review that did not match the required structure.",
   invalid_evidence: "Telaryn returned evidence that could not be verified in this project snapshot.",
   invalid_focus: "Telaryn recommended focus outside the active project snapshot.",
@@ -235,6 +236,8 @@ function EditableProposal({ proposal, value, onCancel, onSave, saving }) {
 function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeChange }) {
   const [attempts, setAttempts] = useState([]);
   const [snapshotVersion, setSnapshotVersion] = useState(null);
+  const [applicabilityVersion, setApplicabilityVersion] = useState(null);
+  const [previewError, setPreviewError] = useState(null);
   const [selectedReviewId, setSelectedReviewId] = useState(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
@@ -265,6 +268,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
         if (!active) return;
         setAttempts(reviewAttempts);
         setSnapshotVersion(context.snapshot_version);
+        setApplicabilityVersion(context.applicability_version ?? null);
       })
       .catch((loadError) => {
         if (active) setError(loadError.message);
@@ -315,9 +319,13 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     || latestAttempt?.excluded_private_tickets
     || []
   );
-  const isCurrent = Boolean(
+  const isPlanningCurrent = Boolean(
     selectedReview && snapshotVersion === selectedReview.snapshot_version,
   );
+  const isCurrent = Boolean(selectedReview && (
+    isPlanningCurrent || (applicabilityVersion &&
+      applicabilityVersion === selectedReview.applicability_version)
+  ));
   useEffect(() => {
     let active = true;
     if (!selectedReview) {
@@ -355,7 +363,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
   }
 
   function prepareReview() {
-    const forceFresh = Boolean(isCurrent && selectedReview);
+    const forceFresh = Boolean(isPlanningCurrent && selectedReview);
     if (forceFresh) {
       const completedAt = formatLocalDateTime(selectedReview.completed_at);
       const confirmed = window.confirm(
@@ -390,6 +398,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
         ...current.filter((attempt) => attempt.id !== review.id),
       ]);
       setSnapshotVersion(review.snapshot_version);
+      setApplicabilityVersion(review.applicability_version ?? null);
       setSelectedReviewId(review.id);
       setExpanded(true);
       if (knownAttemptIds.has(review.id) && review.status === "completed") {
@@ -487,12 +496,14 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
 
   async function openApplicationPreview() {
     setError(null);
+    setPreviewError(null);
+    setApplicationPreview(null);
     try {
       setApplicationPreview(
         await getProjectReviewApplicationPreview(project.id, selectedReview.id),
       );
-    } catch (previewError) {
-      setError(previewError.message);
+    } catch (requestError) {
+      setPreviewError(requestError.message);
     }
   }
 
@@ -500,10 +511,13 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     setPendingRefresh(reviewId);
     try {
       // Refresh the parent even when the review-decision read fails.
-      const [refreshed] = await Promise.all([
+      const [refreshed, context] = await Promise.all([
         getProjectReviewDecisions(project.id, reviewId),
+        getProjectReviewContext(project.id),
         onAuthoritativeChange?.(),
       ]);
+      setSnapshotVersion(context.snapshot_version);
+      setApplicabilityVersion(context.applicability_version ?? null);
       setDecisions(Object.fromEntries(refreshed.map((item) => [item.proposal_index, item])));
       setPendingRefresh(null);
       setError(null);
@@ -641,7 +655,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
           <div className="project-review-title-row">
             <h2>{expanded ? "Project Review" : "Telaryn Project Review"}</h2>
             <span className={isCurrent ? "current" : "stale"}>
-              {isCurrent ? "Current snapshot" : "Project changed"}
+              {isPlanningCurrent ? "Current snapshot" : isCurrent ? "Planning state changed · proposals current" : "Project changed"}
             </span>
           </div>
           {!expanded && (
@@ -703,6 +717,11 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
               <small>Reviewed {formatLocalDateTime(selectedReview.completed_at)}</small>
             </div>
             <p>{result.summary}</p>
+            {result.proposals.length >= 20 && (
+              <p role="status" className="project-review-notice">
+                This review reached the 20-proposal safety ceiling. Additional material gaps may remain; run a fresh review after resolving approved changes.
+              </p>
+            )}
           </div>
 
           {result.recommended_focus && (
@@ -813,7 +832,8 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
                           <div>
                             <button
                               type="button"
-                              disabled={decisionSaving === index}
+                              disabled={decisionSaving === index || !isPlanningCurrent}
+                              title={!isPlanningCurrent ? "Review again for current focus advice." : undefined}
                               onClick={() => setRecommendedFocus(index)}
                             >
                               Make Focus
@@ -904,6 +924,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
                 Review Approved Changes
               </button>
             </div>
+            {previewError && <p className="project-review-error" role="alert">{previewError}</p>}
             {applicationPreview && (
               <div className="project-review-application-preview">
                 <div className="project-review-section-heading">

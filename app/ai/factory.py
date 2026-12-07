@@ -29,6 +29,7 @@ def get_ai_provider() -> AIProvider:
             timeout_seconds=settings.ai_request_timeout_seconds,
             max_output_tokens=settings.ai_review_max_output_tokens,
             reasoning_effort=settings.ai_review_reasoning_effort,
+            project_review_max_output_tokens=settings.project_review_max_output_tokens,
         )
 
     raise AIProviderUnavailableError(

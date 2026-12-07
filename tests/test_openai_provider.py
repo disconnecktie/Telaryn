@@ -236,3 +236,43 @@ def test_ticket_review_allows_zero_subtasks_and_rejects_excess(monkeypatch):
     provider.client.responses.create = response_with_count(21)
     with pytest.raises(AIProviderInvalidResponseError, match="defensive limit"):
         provider.review_ticket(context)
+
+
+def test_project_review_accepts_more_than_five_proposals_and_uses_own_budget(monkeypatch):
+    from types import SimpleNamespace
+    from app.ai.project_review import ProjectReviewResult, MAX_PROJECT_REVIEW_PROPOSALS
+    from app.ai.base import AIProviderIncompleteReviewError
+    import pytest
+
+    monkeypatch.setattr(openai_provider, "OpenAI", _FakeOpenAI)
+    provider = openai_provider.OpenAIProvider("test-key", "test-model", 45, 3500, "low")
+    proposal = {
+        "proposal_type": "add_subtasks", "summary": "Add work", "basis": "recommended",
+        "significance": "important", "evidence": [{"source_type": "ticket", "source_id": 1,
+        "field_name": None, "summary": "Missing work"}], "target_project_id": 1,
+        "target_ticket_id": 1, "proposed_changes": {
+            "title": None, "description": None, "priority": None, "ticket_type": None,
+            "acceptance_criteria": [], "subtasks": [{"title": "Step", "description": "Work"}],
+            "project_description": None, "project_purpose": None,
+            "project_why_it_matters": None, "project_target_date": None,
+        },
+    }
+    payload = {"outcome": "changes_proposed", "summary": "Review", "findings": [],
+               "risks": [], "planning_guidance": [], "proposals": [proposal] * 8,
+               "recommended_focus": None}
+    options = {}
+    def create(**kwargs):
+        options.update(kwargs)
+        return SimpleNamespace(status="completed", output_text=json.dumps(payload))
+    monkeypatch.setattr(provider.client.responses, "create", create)
+    snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
+    assert len(provider.review_project(snapshot).proposals) == 8
+    assert options["max_output_tokens"] == 16000
+    assert "not a quota" in options["instructions"]
+    payload["proposals"] = [proposal] * (MAX_PROJECT_REVIEW_PROPOSALS + 1)
+    from pydantic import ValidationError
+    with pytest.raises(ValidationError):
+        ProjectReviewResult.model_validate(payload)
+    monkeypatch.setattr(provider.client.responses, "create", lambda **kwargs: SimpleNamespace(status="incomplete", output_text="{}"))
+    with pytest.raises(AIProviderIncompleteReviewError):
+        provider.review_project(snapshot)

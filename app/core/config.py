@@ -102,6 +102,7 @@ class Settings(BaseSettings):
     project_review_worker_poll_seconds: float = Field(default=1.0, gt=0, le=30)
     project_review_running_lease_seconds: float = Field(default=180.0, gt=45, le=3600)
     ai_review_max_output_tokens: int = Field(default=3500, ge=1000)
+    project_review_max_output_tokens: int = Field(default=16000, ge=1000, le=64000)
     ai_review_reasoning_effort: Literal[
         "none", "low", "medium", "high", "xhigh"
     ] = "low"
