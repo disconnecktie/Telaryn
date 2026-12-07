@@ -35,6 +35,7 @@ from app.core.diagnostics import (
     log_diagnostic_event,
     new_support_reference,
     safe_failure_location,
+    safe_database_sqlstate,
 )
 from app.core.response_transmission import TicketResponseTransmissionMiddleware
 from app.services.auth import require_auth_context
@@ -139,6 +140,7 @@ async def diagnostic_boundary(request: Request, call_next):
             safe_category="unexpected_failure",
             exception_type=type(error).__name__,
             failure_location=safe_failure_location(error),
+            database_sqlstate=safe_database_sqlstate(error),
         )
 
     duration_ms = round((perf_counter() - started) * 1000)

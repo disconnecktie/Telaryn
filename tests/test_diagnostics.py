@@ -124,3 +124,16 @@ def test_unhandled_failure_returns_safe_json_with_correlated_reference():
     for sensitive in SENSITIVE_VALUES:
         assert sensitive not in rendered
 
+
+
+def test_database_diagnostics_only_include_valid_sqlstate():
+    from sqlalchemy.exc import DataError
+    from app.core.diagnostics import safe_database_sqlstate
+
+    driver_error = ValueError("private SQL parameter")
+    driver_error.sqlstate = "22P02"
+    error = DataError("private SQL", {"value": "private"}, driver_error)
+    assert safe_database_sqlstate(error) == "22P02"
+    driver_error.sqlstate = "private SQL parameter"
+    assert safe_database_sqlstate(error) is None
+    assert safe_database_sqlstate(ValueError("private")) is None

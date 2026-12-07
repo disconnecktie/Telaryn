@@ -10,15 +10,28 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 import secrets
+import json
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, text, func
 
 from app.core.config import settings
 from app.db.session import SessionLocal, engine
 from app.main import app
 from app.models.user import User
 from app.models.project import Project
+from app.models.ticket import Ticket
+from app.models.subtask import Subtask, SubtaskStatus
+from app.models.acceptance_criterion import AcceptanceCriterion
+from app.models.ticket_activity_event import TicketActivityEvent
+from app.models.ticket_status_event import TicketStatusEvent
+from app.models.ticket_update_entry import TicketUpdateEntry
+from app.models.project_lifecycle_event import ProjectLifecycleEvent
+from app.models.project_ai_policy_event import ProjectAIPolicyEvent
+from app.models.identifiers import generate_public_id
+from app.schemas.project_import import parse_project_export
+from app.services import project_import
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import hash_password
@@ -202,6 +215,147 @@ def main() -> None:
         ]
         require(len(drawer_events) == 1, "Drawer commit did not produce one activity event.")
         require_utc(drawer_events[0]["created_at"], "Drawer activity created_at")
+
+
+        verify_project_import(client, headers, project_id)
+
+
+def synthetic_project():
+    stamp = "2026-01-01T12:00:00Z"
+    identity = dict(local_reference="PRJ-001", public_reference=generate_public_id("PRJ"),
+                    name="Synthetic import verification", archived=False)
+    project = dict(identity, created_at=stamp, updated_at=stamp, private=True,
+                   life_context="work", purpose="Synthetic fidelity", target_date="2027-01-01")
+    entries = []
+    statuses = ("ready", "in_progress", "blocked", "review", "done", "cancelled")
+    subtask_statuses = ("todo", "in_progress", "done", "cancelled", "deferred")
+    for i in range(150):
+        public = generate_public_id("TKT")
+        ticket = dict(local_reference=f"TKT-{i+1:03d}", public_reference=public,
+                      title=f"Synthetic ticket {i}", status=statuses[i % 6],
+                      priority="high", type="development", private=i % 2 == 0,
+                      created_at=stamp, updated_at=stamp)
+        criteria = [dict(reference=f"AC-{j+1:03d}", public_reference=f"{public}-AC-{j+1:03d}",
+                         text="Synthetic criterion", completed=j == 0, deferred=j == 1,
+                         created_at=stamp, updated_at=stamp,
+                         completed_at=stamp if j == 0 else None,
+                         deferred_at=stamp if j == 1 else None,
+                         deferred_reason="Synthetic deferral" if j == 1 else None)
+                    for j in range(12)]
+        subtasks = [dict(reference=f"ST-{j+1:03d}", public_reference=f"{public}-ST-{j+1:03d}",
+                         title="Synthetic subtask", status=subtask_statuses[j % 5],
+                         created_at=stamp, updated_at=stamp,
+                         completed_at=stamp if j % 5 == 2 else None,
+                         deferred_at=stamp if j % 5 == 4 else None,
+                         deferred_reason="Synthetic deferral" if j % 5 == 4 else None)
+                    for j in range(10)]
+        entries.append(dict(schema="atlas.ticket-export", schema_version="1.0",
+                            exported_at=stamp, ticket=ticket, project=identity,
+                            acceptance_criteria=criteria, subtasks=subtasks,
+                            updates=[dict(content="Synthetic update", author="Source actor",
+                                          created_at=stamp, attachment_count=0)],
+                            status_history=[{"from":"ready", "to":"done", "note":"Synthetic transition",
+                                             "author":"Source actor", "created_at":stamp}],
+                            activity_history=[dict(event_type="ticket_created", actor_type="user",
+                                                   created_at=stamp, new_value={"title":"Synthetic", "index":j})
+                                              for j in range(4)]))
+    return dict(schema="atlas.project-export", schema_version="1.0", ticket_schema_version="1.0",
+                exported_at=stamp, project=project, ticket_count=len(entries), tickets=entries,
+                lifecycle_history=[dict(action="life_context_changed", previous_life_context="personal",
+                                        new_life_context="work", author="Source actor", created_at=stamp)],
+                ai_context_policy_history=[dict(previous_ai_context_enabled=True,
+                                                new_ai_context_enabled=False, author="Source actor",
+                                                created_at=stamp)])
+
+
+def normalized_snapshot(document):
+    """Compare every supported field after normalizing documented import differences."""
+    snapshot = parse_project_export(json.dumps(document).encode()).model_dump(mode="json", by_alias=True)
+    snapshot.pop("exported_at")
+    snapshot["project"].pop("local_reference")
+    for entry in snapshot["tickets"]:
+        entry.pop("exported_at")
+        entry["ticket"].pop("local_reference")
+        entry["project"].pop("local_reference")
+        for key in ("updates", "status_history", "activity_history"):
+            for record in entry[key]:
+                record["imported"] = True
+    for key in ("lifecycle_history", "ai_context_policy_history"):
+        for record in snapshot[key]:
+            record["imported"] = True
+    snapshot["tickets"].sort(key=lambda entry: entry["ticket"]["public_reference"])
+    return snapshot
+
+
+def database_counts():
+    models = (Project, Ticket, AcceptanceCriterion, Subtask, TicketUpdateEntry,
+              TicketStatusEvent, TicketActivityEvent, ProjectLifecycleEvent,
+              ProjectAIPolicyEvent, User, Workspace, WorkspaceMembership)
+    with SessionLocal() as db:
+        counts = tuple(db.scalar(select(func.count()).select_from(model)) for model in models)
+        counters = tuple(db.execute(select(Workspace.id, Workspace.next_project_number,
+                                          Workspace.next_ticket_number).order_by(Workspace.id)).all())
+        return counts, counters
+
+
+def verify_project_import(client, headers, existing_project_id):
+    with engine.connect() as connection:
+        labels = set(connection.execute(text(
+            "SELECT enumlabel FROM pg_enum JOIN pg_type ON pg_type.oid = pg_enum.enumtypid "
+            "WHERE pg_type.typname = 'subtaskstatus'"
+        )).scalars())
+    require(labels == {status.name for status in SubtaskStatus}, "PostgreSQL subtask enum mismatch.")
+    source = synthetic_project()
+    raw = json.dumps(source).encode()
+    upload_headers = {**headers, "Content-Type": "application/json"}
+    before = database_counts()
+    baseline = client.get(f"/projects/{existing_project_id}/export.json").json()
+    preview = client.post("/projects/import/preview", content=raw, headers=upload_headers)
+    require(preview.status_code == 200, f"Import preview failed: {preview.status_code}")
+    require(preview.json()["can_import"], "Import preview unexpectedly blocked.")
+    require(database_counts() == before, "Import preview changed persistent records.")
+    approval = {**upload_headers, "X-Project-Import-Approval": preview.json()["approval_token"]}
+    require(client.post("/projects/import/apply", content=raw, headers=upload_headers).status_code == 409,
+            "Import without approval was accepted.")
+
+    # Force a real PostgreSQL error after all history has been flushed.
+    stage_history = project_import.stage_imported_history
+    def fail_after_history(db, **kwargs):
+        stage_history(db, **kwargs)
+        db.execute(text("SELECT CAST('synthetic-invalid-integer' AS INTEGER)"))
+
+    with patch.object(project_import, "stage_imported_history", fail_after_history):
+        failed = client.post("/projects/import/apply", content=raw, headers=approval)
+    require(failed.status_code == 500, "Forced PostgreSQL failure was not rejected.")
+    require(database_counts() == before, "Failed import left persistent changes.")
+
+    response = client.post("/projects/import/apply", content=raw, headers=approval)
+    require(response.status_code == 201, f"PostgreSQL import failed: {response.status_code}")
+    result = response.json()
+    expected = dict(tickets=150, acceptance_criteria=1800, subtasks=1500, updates=150,
+                    status_history=150, activity_history=600, lifecycle_history=1,
+                    ai_context_policy_history=1, unavailable_attachments=0)
+    require(result["counts"] == expected, "Import summary counts differ.")
+    require(len(result["reference_mappings"]) == 151, "Missing reference mappings.")
+    exported = client.get(f"/projects/{result['project_id']}/export.json")
+    require(exported.status_code == 200, "Imported project export failed.")
+    restored = exported.json()
+    require(normalized_snapshot(restored) == normalized_snapshot(source),
+            "PostgreSQL import/export fidelity mismatch.")
+    for entry in restored["tickets"]:
+        for key in ("updates", "status_history", "activity_history"):
+            require(all(record.get("imported") is True for record in entry[key]),
+                    "Missing ticket history provenance.")
+    for key in ("lifecycle_history", "ai_context_policy_history"):
+        require(all(record.get("imported") is True for record in restored[key]),
+                "Missing project history provenance.")
+    after = database_counts()
+    require(client.post("/projects/import/apply", content=raw, headers=approval).status_code == 409,
+            "Duplicate import accepted.")
+    require(database_counts() == after, "Duplicate import changed records.")
+    require(normalized_snapshot(client.get(f"/projects/{existing_project_id}/export.json").json())
+            == normalized_snapshot(baseline), "Existing project changed.")
+    print("PostgreSQL import verified: 150 tickets, full supported snapshot, rollback, replay and provenance.")
 
 
 if __name__ == "__main__":
