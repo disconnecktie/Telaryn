@@ -1597,3 +1597,32 @@ html[data-theme="kruszynko"] .project-header-buttons .project-archive-button {
 .project-navigator-actions > button { width: 100%; margin: 0; padding: 9px 8px; font-size: 12px; }
 .project-navigator-actions > button:only-of-type { grid-column: 1 / -1; }
 .projects-workspace .project-empty-state { margin-top: 0; }
+
+/* Desktop navigator follows the main content scroll container, not the viewport page. */
+.projects-workspace .project-detail { margin-top: 0; }
+@media (min-width: 1101px) and (min-height: 650px) {
+  .projects-workspace .project-navigator-shell { top: 16px; }
+  .projects-workspace .project-navigator-body {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    height: calc(100dvh - 170px);
+    min-height: 0;
+  }
+  .projects-workspace .project-navigator-body > :not(.project-navigator-list) { flex-shrink: 0; }
+  .projects-workspace .project-navigator-list {
+    flex: 1 1 auto;
+    min-height: 0;
+    max-height: none;
+    align-content: start;
+  }
+  .projects-workspace .project-navigator-actions { flex-shrink: 0; }
+}
+@media (min-width: 1101px) and (max-height: 649px) {
+  .projects-workspace .project-navigator-shell { position: static; }
+}
+@media (max-width: 1100px) {
+  .projects-workspace .project-navigator-list { max-height: min(50dvh, 420px); }
+}
+.projects-workspace .project-navigator-filter :is(input, select) { box-sizing: border-box; min-width: 0; }
+.projects-workspace .project-navigator-item-topline strong { overflow-wrap: anywhere; }
