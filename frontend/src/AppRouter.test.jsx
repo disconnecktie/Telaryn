@@ -85,8 +85,10 @@ test("a directly opened journal chapter returns to the top of the index", () => 
   expect(document.documentElement.scrollTop).toBe(0);
 });
 
-test.each(["/devlog", "/devlog/why-i-built-telaryn"])("offers back to top after scrolling on %s", (route) => {
+test.each(["/about", "/about-jay", "/devlog", "/devlog/why-i-built-telaryn", "/getting-started", "/privacy", "/terms"])("offers back to top after scrolling on %s", (route) => {
   renderRoute(route);
+  document.documentElement.scrollTop = 0;
+  fireEvent.scroll(window);
   expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
   document.documentElement.scrollTop = 650;
   fireEvent.scroll(window);
@@ -98,7 +100,7 @@ test.each(["/devlog", "/devlog/why-i-built-telaryn"])("offers back to top after 
   try {
     fireEvent.click(button);
     expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
-    expect(document.getElementById("public-content")).toHaveFocus();
+    expect(document.querySelector("#public-content") || document.querySelector("main")).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
   } finally {
     scrollTo.mockRestore();
@@ -120,4 +122,13 @@ test("back to top respects reduced motion", () => {
     document.documentElement.scrollTop = 0;
     fireEvent.scroll(window);
   }
+});
+
+test.each(["/", "/login", "/missing-page"])("does not offer back to top outside Explore pages on %s", (route) => {
+  renderRoute(route);
+  document.documentElement.scrollTop = 650;
+  fireEvent.scroll(window);
+  expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  document.documentElement.scrollTop = 0;
+  fireEvent.scroll(window);
 });

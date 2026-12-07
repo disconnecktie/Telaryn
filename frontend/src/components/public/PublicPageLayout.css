@@ -325,8 +325,8 @@
   .devlog-entry__footer { align-items: flex-start; flex-direction: column; }
 }
 
-/* A quiet, keyboard-accessible shortcut for long journal pages. */
-.devlog-back-to-top {
+/* A quiet, keyboard-accessible shortcut for long public Explore pages. */
+.public-back-to-top {
   position: fixed;
   z-index: 20;
   right: max(24px, env(safe-area-inset-right));
@@ -348,11 +348,11 @@
   cursor: pointer;
 }
 
-.devlog-back-to-top:hover { background: #254874; border-color: #91b9e5; }
-.devlog-back-to-top:focus-visible { outline: 2px solid #b9d8ff; outline-offset: 3px; }
+.public-back-to-top:hover { background: #254874; border-color: #91b9e5; }
+.public-back-to-top:focus-visible { outline: 2px solid #b9d8ff; outline-offset: 3px; }
 
 @media (max-width: 760px) {
-  .devlog-back-to-top {
+  .public-back-to-top {
     right: max(12px, env(safe-area-inset-right));
     bottom: max(12px, env(safe-area-inset-bottom));
   }
