@@ -31,7 +31,7 @@ class ProjectAIPolicyEvent(Base):
     actor_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id"),
         index=True,
-        nullable=False,
+        nullable=True,
     )
     previous_ai_context_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
     new_ai_context_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)

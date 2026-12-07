@@ -520,7 +520,7 @@ function App({ initialLogin = false }) {
     };
   }, [activeView, currentUser, tickets]);
 
-  async function refreshImportedProject(result) {
+  async function refreshImportedProject() {
     // Refresh authoritative collections without reinitializing drafts or preferences.
     const [ticketData, projectData] = await Promise.all([getTickets(true), getProjects(true)]);
     const preservedProjects = projectData.filter((project) => project.archived_at);
