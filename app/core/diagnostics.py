@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
+import re
 import secrets
 import traceback
 from typing import Literal
@@ -18,6 +19,7 @@ from alembic.config import Config
 from alembic.runtime.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine
+from sqlalchemy.exc import DBAPIError
 
 
 _LOG_RECORD_FIELDS = {
@@ -57,6 +59,14 @@ def safe_failure_location(error: BaseException) -> str | None:
         return None
     frame = frames[-1]
     return f"{frame.name}:{frame.lineno}"
+
+
+def safe_database_sqlstate(error: BaseException) -> str | None:
+    """Return only a standardized SQLSTATE, never SQL or driver message text."""
+    if not isinstance(error, DBAPIError):
+        return None
+    code = getattr(error.orig, "sqlstate", None)
+    return code if isinstance(code, str) and re.fullmatch(r"[0-9A-Z]{5}", code) else None
 
 
 class AtlasDiagnosticFormatter(logging.Formatter):
@@ -138,6 +148,7 @@ def log_diagnostic_event(
     selected_ticket_count: int | None = None,
     exception_type: str | None = None,
     failure_location: str | None = None,
+    database_sqlstate: str | None = None,
     environment: str | None = None,
     app_version: str | None = None,
     migration_state: str | None = None,
@@ -171,6 +182,7 @@ def log_diagnostic_event(
             "atlas_selected_ticket_count": selected_ticket_count,
             "atlas_exception_type": exception_type,
             "atlas_failure_location": failure_location,
+            "atlas_database_sqlstate": database_sqlstate if isinstance(database_sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", database_sqlstate) else None,
             "atlas_environment": environment,
             "atlas_app_version": app_version,
             "atlas_migration_state": migration_state,
