@@ -30,3 +30,5 @@ class TicketUpdateEntryRead(BaseModel):
     content: str
     created_at: datetime
     attachment_count: int = 0
+    imported: bool = False
+    imported_author: str | None = None

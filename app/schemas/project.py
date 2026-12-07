@@ -75,7 +75,9 @@ class ProjectLifecycleEventRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
     id: int
     project_id: int
-    actor_user_id: int
+    actor_user_id: int | None
+    imported: bool = False
+    imported_author: str | None = None
     action: str
     archive_reason: str | None
     archive_reason_note: str | None

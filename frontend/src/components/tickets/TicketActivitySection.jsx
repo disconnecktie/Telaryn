@@ -329,13 +329,35 @@ function ActivityItem({ item, projects }) {
   const isDrawerSession = item.event_type === "drawer_session_committed";
   const isAIReview = item.event_type === "ai_review_applied";
   const isProgressReview = item.event_type === "ai_progress_review_applied";
-  const actorLabel = item.actor_type === "user"
+  const actorLabel = item.imported
+    ? `Imported history${item.actor_name ? ` · ${item.actor_name}` : item.source_actor_type ? ` · ${item.source_actor_type}` : ""}`
+    : item.actor_type === "user"
     ? item.actor_name || "Telaryn user"
     : item.actor_type === "local_user"
       ? "Legacy local activity"
       : item.actor_type === "atlas_ai"
         ? "Telaryn AI"
         : item.actor_type;
+
+  // Imported activity snapshots lack source database identifiers and must
+  // never be interpreted as native relational change events.
+  if (item.imported && item.source_type === "activity_event") {
+    return (
+      <article className="activity-item">
+        <strong className="activity-heading">{heading}</strong>
+        {item.note && <CollapsibleUpdate>{item.note}</CollapsibleUpdate>}
+        <details className="activity-description-change">
+          <summary>View original change details</summary>
+          <div><span>Before</span><p>{JSON.stringify(item.previous_value, null, 2)}</p></div>
+          <div><span>After</span><p>{JSON.stringify(item.new_value, null, 2)}</p></div>
+        </details>
+        <div className="activity-meta">
+          <span>{actorLabel}</span>
+          <time dateTime={item.created_at}>{parseAtlasTimestamp(item.created_at).toLocaleString()}</time>
+        </div>
+      </article>
+    );
+  }
 
   return (
     <article className={`activity-item ${item.event_type}`}>

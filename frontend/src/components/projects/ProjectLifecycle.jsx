@@ -56,6 +56,7 @@ export default function ProjectLifecycle({ projectId }) {
                       ? `Archive reason changed · ${projectArchiveReasonLabel(event.archive_reason)}`
                       : `Project archived · ${projectArchiveReasonLabel(event.archive_reason)}`}
                 </strong>
+                {event.imported && <span>Imported history{event.imported_author ? ` · ${event.imported_author}` : ""}</span>}
                 {event.archive_reason_note && <span>{event.archive_reason_note}</span>}
                 <time dateTime={event.created_at}>{formatLocalDateTime(event.created_at)}</time>
               </div>

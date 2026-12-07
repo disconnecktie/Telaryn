@@ -77,11 +77,11 @@ def _activity_summary(event: object) -> str:
 def _history_for_ticket(ticket: Ticket) -> list[ProjectHistoryEntry]:
     entries: list[ProjectHistoryEntry] = []
     for update in ticket.update_entries:
-        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=update.created_at, event_type="update", summary="Update added", actor="You"))
+        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=update.created_at, event_type="update", summary="Update added", actor="Imported history" if update.imported else "You"))
     for status_event in ticket.status_events:
-        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=status_event.created_at, event_type="ticket_status_changed", summary=_status_summary(status_event.to_status), actor="You"))
+        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=status_event.created_at, event_type="ticket_status_changed", summary=_status_summary(status_event.to_status), actor="Imported history" if status_event.imported else "You"))
     for event in ticket.activity_events:
-        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=event.created_at, event_type=event.event_type, summary=_activity_summary(event), actor="You"))
+        entries.append(ProjectHistoryEntry(ticket_id=ticket.id, workspace_ticket_number=ticket.workspace_ticket_number, ticket_title=ticket.title, ticket_status=ticket.status, occurred_at=event.created_at, event_type=event.event_type, summary="Imported activity" if event.imported else _activity_summary(event), actor="Imported history" if event.imported else "You"))
     return entries
 
 def build_project_work_overview(

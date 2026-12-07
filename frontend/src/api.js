@@ -591,3 +591,18 @@ export function searchWork(query, filters = {}) {
   });
   return request(`/search/?${params}`);
 }
+
+
+// Send the exact original File bytes in both requests. Do not reserialize JSON.
+export function previewProjectImport(file) {
+  return request("/projects/import/preview", {
+    method: "POST", body: file, headers: { "Content-Type": "application/json" },
+  });
+}
+
+export function applyProjectImport(file, approvalToken) {
+  return request("/projects/import/apply", {
+    method: "POST", body: file,
+    headers: { "Content-Type": "application/json", "X-Project-Import-Approval": approvalToken },
+  });
+}

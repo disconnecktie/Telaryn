@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, ForeignKey, String, Text, event
+from sqlalchemy import Boolean, JSON, ForeignKey, String, Text, event
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.time import utc_now
@@ -35,6 +35,8 @@ class TicketActivityEvent(Base):
     previous_value: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     new_value: Mapped[Any | None] = mapped_column(JSON, nullable=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    imported: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    source_actor_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
         default=utc_now,
