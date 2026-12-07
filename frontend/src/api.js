@@ -39,7 +39,9 @@ async function request(path, options = {}) {
   }
 
   if (!response.ok) {
-    let detail = "Telaryn request failed.";
+    let detail = response.status === 413
+      ? "The server rejected the request because its upload is too large. Check the allowed file size or contact support."
+      : "Telaryn request failed.";
     let reference = null;
 
     try {

@@ -30,3 +30,12 @@ def test_gateway_omits_connection_close_for_aca_internal_ingress() -> None:
     assert 'proxy_set_header Connection "";' in api_location
     assert 'proxy_set_header Connection "close";' not in api_location
     assert "proxy_set_header Host $proxy_host;" in api_location
+
+
+def test_project_import_limit_is_scoped_to_exact_routes() -> None:
+    config = Path("frontend/nginx.conf").read_text(encoding="utf-8")
+    for operation in ("preview", "apply"):
+        location = config.split(f"location = /api/projects/import/{operation} {{", 1)[1].split("\n        }", 1)[0]
+        assert "client_max_body_size 20m;" in location
+        assert f"proxy_pass ${{ATLAS_BACKEND_ORIGIN}}/projects/import/{operation};" in location
+    assert config.count("client_max_body_size") == 2
