@@ -27,6 +27,7 @@ const BASIS_LABELS = {
 };
 
 const FAILURE_MESSAGES = {
+  incomplete_review: "The AI provider did not complete the review within its output capacity. No partial proposals were saved. Retry the review or narrow its scope.",
   invalid_schema: "Telaryn returned a review that did not match the required structure.",
   invalid_evidence: "Telaryn returned evidence that could not be verified in this project snapshot.",
   invalid_focus: "Telaryn recommended focus outside the active project snapshot.",
@@ -703,6 +704,11 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
               <small>Reviewed {formatLocalDateTime(selectedReview.completed_at)}</small>
             </div>
             <p>{result.summary}</p>
+            {result.proposals.length >= 20 && (
+              <p role="status" className="project-review-notice">
+                This review reached the 20-proposal safety ceiling. Additional material gaps may remain; run a fresh review after resolving approved changes.
+              </p>
+            )}
           </div>
 
           {result.recommended_focus && (

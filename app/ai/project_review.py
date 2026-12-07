@@ -119,13 +119,16 @@ class ProjectReviewFocusRecommendation(_StrictModel):
     evidence: list[ProjectReviewEvidence] = Field(min_length=1, max_length=5)
 
 
+MAX_PROJECT_REVIEW_PROPOSALS = 20
+
+
 class ProjectReviewResult(_StrictModel):
     outcome: ProjectReviewOutcome
     summary: str = Field(min_length=1, max_length=1000)
     findings: list[ProjectReviewFinding] = Field(max_length=3)
     risks: list[ProjectReviewRisk] = Field(max_length=3)
     planning_guidance: list[ProjectReviewGuidance] = Field(max_length=5)
-    proposals: list[ProjectReviewProposal] = Field(max_length=5)
+    proposals: list[ProjectReviewProposal] = Field(max_length=MAX_PROJECT_REVIEW_PROPOSALS)
     recommended_focus: ProjectReviewFocusRecommendation | None
 
     @model_validator(mode="after")
