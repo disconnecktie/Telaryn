@@ -1931,6 +1931,7 @@ describe('Telaryn application smoke tests', () => {
     await user.click(
       screen.getByRole('checkbox', { name: 'Create suggested subtasks' }),
     )
+    getTickets.mockResolvedValue(tickets.map(ticket => ticket.id === 22 ? { ...ticket, title: review.suggested_title } : ticket))
     await user.click(screen.getByRole('button', { name: 'Apply Suggestions' }))
 
     await waitFor(() => {
@@ -1946,6 +1947,10 @@ describe('Telaryn application smoke tests', () => {
     expect(
       screen.queryByRole('heading', { name: 'Suggested improvements' }),
     ).not.toBeInTheDocument()
+    await waitFor(() => expect(getTickets).toHaveBeenCalledTimes(2))
+    expect(getTickets).toHaveBeenLastCalledWith(true)
+    expect(getSubtasks).toHaveBeenCalledTimes(2)
+    expect(getAcceptanceCriteria).toHaveBeenCalledTimes(2)
   })
 
   test('creates a ticket with manual criteria and subtasks without AI review', async () => {
