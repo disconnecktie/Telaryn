@@ -351,6 +351,7 @@ def make_project_review_recommendation_focus(
     require_current_review(
         db, attempt=attempt, project=project,
         workspace_id=workspace.id, user_id=auth.user.id,
+        require_planning_state=True,
     )
     return make_recommended_focus(
         db, attempt=attempt, proposal_index=proposal_index,

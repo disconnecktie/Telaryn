@@ -14,6 +14,7 @@ from app.ai.base import (
     AIProvider,
     AIProviderError,
     AIProviderInvalidResponseError,
+    AIProviderIncompleteReviewError,
     AIProviderTimeoutError,
 )
 from app.ai.project_review import (
@@ -398,6 +399,13 @@ class ProjectReviewService:
         except ProjectReviewSemanticValidationError as error:
             self._finish_failure(
                 attempt, ProjectReviewAttemptStatus.INVALID, error.safe_category,
+                started, db,
+            )
+            self._log_failure(reference_id, attempt, snapshot_prefix=None)
+            return attempt
+        except AIProviderIncompleteReviewError:
+            self._finish_failure(
+                attempt, ProjectReviewAttemptStatus.INVALID, "incomplete_review",
                 started, db,
             )
             self._log_failure(reference_id, attempt, snapshot_prefix=None)

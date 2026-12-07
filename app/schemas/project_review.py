@@ -1,8 +1,10 @@
 """Define the bounded, provider-neutral Project Review snapshot contract."""
 
 from datetime import date, datetime
+from hashlib import sha256
+import json
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, computed_field
 
 from app.models.my_work_preference import FocusAvailabilityMode
 from app.models.subtask import SubtaskStatus
@@ -91,3 +93,30 @@ class ProjectReviewSnapshotRead(BaseModel):
     tickets: list[ProjectReviewTicketContext] = Field(default_factory=list)
     recent_activity: list[ProjectReviewActivityContext] = Field(default_factory=list)
     context_policy: ProjectReviewContextPolicy
+
+
+def proposal_applicability_version(snapshot: ProjectReviewSnapshotRead) -> str:
+    """Fingerprint authoritative context independently of personal planning preferences."""
+    content = ProjectReviewSnapshotRead.model_validate({
+        key: getattr(snapshot, key) for key in ProjectReviewSnapshotRead.model_fields
+    }).model_dump(mode="json")
+    for field in ("snapshot_version", "generated_at", "current_focus_ticket_id", "applicability_version"):
+        content.pop(field, None)
+    for ticket in content["tickets"]:
+        ticket.pop("availability", None)
+    content["work_overview"].pop("generated_at", None)
+    # Attention is derived from the clock and ticket state (already fingerprinted).
+    content["work_overview"].pop("attention", None)
+    canonical = json.dumps(content, sort_keys=True, separators=(",", ":"))
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class ProjectReviewContextRead(ProjectReviewSnapshotRead):
+    """Expose the proposal applicability fingerprint only in the browser contract."""
+
+    @computed_field
+    @property
+    def applicability_version(self) -> str:
+        return proposal_applicability_version(ProjectReviewSnapshotRead.model_validate(
+            {key: getattr(self, key) for key in ProjectReviewSnapshotRead.model_fields}
+        ))

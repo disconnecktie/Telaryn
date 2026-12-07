@@ -24,6 +24,10 @@ class AIProviderInvalidResponseError(AIProviderError):
     """Raised when provider output fails Telaryn's structured response contract."""
 
 
+class AIProviderIncompleteReviewError(AIProviderInvalidResponseError):
+    """Raised when a Project Review cannot finish within provider output capacity."""
+
+
 @dataclass
 class AIRecommendation:
     text: str

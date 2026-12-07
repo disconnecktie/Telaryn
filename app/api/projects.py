@@ -26,7 +26,7 @@ from app.schemas.project import (
     ProjectUpdate,
     ProjectWorkOverviewRead,
 )
-from app.schemas.project_review import ProjectReviewSnapshotRead
+from app.schemas.project_review import ProjectReviewContextRead
 from app.services.auth import AuthContext, require_auth_context
 from app.services.project_review_context import build_project_review_snapshot
 from app.services.project_work_overview import build_project_work_overview
@@ -371,7 +371,7 @@ def get_project_work_overview(
     return build_project_work_overview(project_id, db)
 
 
-@router.get("/{project_id}/review-context", response_model=ProjectReviewSnapshotRead)
+@router.get("/{project_id}/review-context", response_model=ProjectReviewContextRead)
 def get_project_review_context(
     project_id: int,
     db: Session = Depends(get_db),
@@ -381,9 +381,10 @@ def get_project_review_context(
     project = require_workspace_project(
         db, workspace_id=workspace.id, project_id=project_id
     )
-    return build_project_review_snapshot(
+    snapshot = build_project_review_snapshot(
         project, workspace_id=workspace.id, user_id=auth.user.id, db=db
     )
+    return ProjectReviewContextRead.model_validate(snapshot.model_dump())
 
 
 @router.patch("/{project_id}/ai-context-policy", response_model=ProjectRead)

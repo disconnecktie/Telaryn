@@ -10,6 +10,7 @@ from app.ai.base import (
     AIProvider,
     AIProviderError,
     AIProviderInvalidResponseError,
+    AIProviderIncompleteReviewError,
     AIProviderTimeoutError,
     AIRecommendation,
     AIReviewResult,
@@ -20,7 +21,7 @@ from app.ai.base import (
 from app.ai.context import WorkContext
 from app.ai.provenance import SuggestionBasis
 from app.ai.decomposition import DECOMPOSITION_GUIDANCE, MAX_REVIEW_CHILD_ITEMS
-from app.ai.project_review import ProjectReviewResult
+from app.ai.project_review import MAX_PROJECT_REVIEW_PROPOSALS, ProjectReviewResult
 from app.ai.progress_review import (
     ProgressReviewContext,
     ProgressReviewResult,
@@ -153,7 +154,14 @@ PROJECT_REVIEW_INSTRUCTIONS = (
     "Allowed proposal types are create_ticket, edit_ticket, change_ticket_priority, "
     "add_acceptance_criteria, add_subtasks, update_project_context, and recommend_current_focus. "
     "Project context changes require clear material evidence. Return at most three findings, "
-    "three risks, five guidance items, five proposals, and one focus recommendation. "
+    "three risks, five guidance items, and one focus recommendation. "
+    f"Return up to {MAX_PROJECT_REVIEW_PROPOSALS} proposals as a defensive ceiling, not a quota. "
+    "Review all active tickets with detail and the project requirements before selecting proposals. "
+    "Cover material gaps across tickets, including missing criteria AND missing subtasks where appropriate. "
+    "Group related child items by ticket and proposal type; do not duplicate existing work. "
+    "Respect explicit release scope and distinguish deferred work from current requirements. "
+    "If the ceiling prevents full coverage, state that the review is partial and identify remaining gaps in the summary. "
+    "Return zero proposals when no material changes are warranted. "
     "Classify claims as supported, inferred, or recommended and significance as necessary or important. "
     "Every supported or inferred item must cite evidence that exists in the supplied snapshot. Use only exact "
     "snapshot IDs: project_field uses the Project ID and one of name, description, purpose, why_it_matters, "
@@ -227,6 +235,7 @@ class OpenAIProvider(AIProvider):
         timeout_seconds: float,
         max_output_tokens: int,
         reasoning_effort: str,
+        project_review_max_output_tokens: int = 16000,
     ):
         # Disable SDK retries so Telaryn's configured deadline remains meaningful.
         self.client = OpenAI(
@@ -236,6 +245,7 @@ class OpenAIProvider(AIProvider):
         )
         self._model = model
         self._max_output_tokens = max_output_tokens
+        self._project_review_max_output_tokens = project_review_max_output_tokens
         self._reasoning_effort = reasoning_effort
 
     @property
@@ -353,7 +363,7 @@ class OpenAIProvider(AIProvider):
                 instructions=PROJECT_REVIEW_INSTRUCTIONS,
                 input=snapshot.model_dump_json(),
                 reasoning={"effort": self._reasoning_effort},
-                max_output_tokens=self._max_output_tokens,
+                max_output_tokens=self._project_review_max_output_tokens,
                 text={
                     "verbosity": "low",
                     "format": {
@@ -371,6 +381,10 @@ class OpenAIProvider(AIProvider):
         except APIError as error:
             raise AIProviderError("The AI provider request failed.") from error
 
+        if getattr(response, "status", None) == "incomplete":
+            raise AIProviderIncompleteReviewError(
+                "The provider did not complete Project Review within its output budget."
+            )
         try:
             return ProjectReviewResult.model_validate_json(response.output_text)
         except ValidationError as error:

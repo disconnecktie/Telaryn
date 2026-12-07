@@ -175,3 +175,21 @@ class ProjectReviewContextTests(unittest.TestCase):
         self.assertNotEqual(first.snapshot_version, changed.snapshot_version)
         self.assertEqual(len(changed.snapshot_version), 64)
 
+
+    def test_proposal_applicability_ignores_personal_planning_but_not_ticket_content(self):
+        from app.schemas.project_review import proposal_applicability_version, ProjectReviewContextRead
+        from sqlalchemy import select
+        first = self.build_snapshot(datetime(2026, 8, 29, 12, 0))
+        preference = self.db.scalar(select(MyWorkPreference).where(MyWorkPreference.ticket_id == self.active.id))
+        preference.is_current_focus = False
+        preference.availability_mode = FocusAvailabilityMode.AVAILABLE
+        self.db.commit()
+        second = self.build_snapshot(datetime(2026, 8, 29, 12, 5))
+        self.assertNotEqual(first.snapshot_version, second.snapshot_version)
+        self.assertEqual(proposal_applicability_version(first), proposal_applicability_version(second))
+        browser = ProjectReviewContextRead.model_validate(second.model_dump())
+        self.assertEqual(browser.model_dump()["applicability_version"], proposal_applicability_version(second))
+        self.criterion.text = "Changed scope"
+        self.db.commit()
+        third = self.build_snapshot(datetime(2026, 8, 29, 12, 6))
+        self.assertNotEqual(proposal_applicability_version(first), proposal_applicability_version(third))
