@@ -541,6 +541,7 @@ function App({ initialLogin = false }) {
     setArchivedProjects(preservedProjects);
     setTickets(ticketData.filter((ticket) => !archivedIds.has(ticket.project_id)));
     setArchivedTickets(ticketData.filter((ticket) => archivedIds.has(ticket.project_id)));
+    setWorkspaceRefreshVersion((version) => version + 1);
     if (ticketId && drawerVersion === drawerRequestVersion.current) {
       const refreshed = ticketData.find((ticket) => ticket.id === ticketId);
       if (refreshed) {
@@ -552,7 +553,6 @@ function App({ initialLogin = false }) {
         }
       }
     }
-    setWorkspaceRefreshVersion((version) => version + 1);
     // My Work refreshes through its existing tickets dependency.
     return ticketData;
   }

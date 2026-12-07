@@ -408,3 +408,19 @@ test("saved project review retries only refresh after a read failure", async () 
   expect(applyProjectReview).toHaveBeenCalledTimes(1);
   expect(onAuthoritativeChange).toHaveBeenCalledTimes(2);
 });
+
+test("failed project apply never refreshes authoritative state or claims success", async () => {
+  const user = userEvent.setup();
+  getProjectReviews.mockResolvedValue([completedReview]);
+  getProjectReviewDecisions.mockResolvedValue([{ proposal_index: 0, decision: "approved", application_id: null }]);
+  applyProjectReview.mockRejectedValueOnce(new Error("Apply rejected by server"));
+  const onAuthoritativeChange = vi.fn();
+  render(<ProjectReviewPanel project={project} tickets={tickets} onOpenTicket={vi.fn()} onAuthoritativeChange={onAuthoritativeChange} />);
+  await user.click(await screen.findByRole("button", { name: "Open Full Review" }));
+  await user.click(await screen.findByRole("button", { name: "Review Approved Changes" }));
+  await user.click(await screen.findByRole("button", { name: "Apply 1 Approved Change" }));
+  expect(await screen.findByText("Apply rejected by server")).toBeInTheDocument();
+  expect(onAuthoritativeChange).not.toHaveBeenCalled();
+  expect(screen.queryByText("Applied", { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Retry refresh" })).not.toBeInTheDocument();
+});
