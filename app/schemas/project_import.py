@@ -106,6 +106,7 @@ class SubtaskRecord(ChildRecord):
 
 
 class HistoricalRecord(ExportRecord):
+    imported: StrictBool = False
     created_at: AwareDatetime
     author: str | None = None
 
@@ -122,6 +123,7 @@ class StatusRecord(HistoricalRecord):
 
 
 class ActivityRecord(ExportRecord):
+    imported: StrictBool = False
     event_type: Annotated[str, StringConstraints(min_length=1, max_length=50)]
     field: Annotated[str, StringConstraints(max_length=50)] | None = None
     previous_value: JsonValue = None

@@ -105,6 +105,8 @@ class TicketStatusEventRead(BaseModel):
 
     id: int
     ticket_id: int
+    imported: bool = False
+    imported_author: str | None = None
     from_status: TicketStatus
     to_status: TicketStatus
     note: str | None
@@ -125,6 +127,8 @@ class TicketActivityEventRead(BaseModel):
     actor_type: str
     actor_id: str | None
     actor_name: str | None = None
+    imported: bool = False
+    source_actor_type: str | None = None
     field_name: str | None
     previous_value: Any | None
     new_value: Any | None
@@ -146,6 +150,8 @@ class TicketActivityItemRead(BaseModel):
     actor_type: str
     actor_id: str | None
     actor_name: str | None = None
+    imported: bool = False
+    source_actor_type: str | None = None
     field_name: str | None = None
     previous_value: Any | None = None
     new_value: Any | None = None

@@ -11,6 +11,12 @@ from app.models.acceptance_criterion import AcceptanceCriterion
 from app.models.subtask import Subtask
 from app.models.project import Project
 from app.models.ticket import Ticket
+from app.models.ticket_activity_event import TicketActivityEvent
+from app.models.ticket_status_event import TicketStatusEvent
+from app.models.ticket_update_entry import TicketUpdateEntry
+from app.models.project_lifecycle_event import ProjectLifecycleEvent
+from app.models.project_ai_policy_event import ProjectAIPolicyEvent
+from app.services.ticket_export import _safe_history_value
 from app.schemas.project_import import ProjectSnapshot, parse_project_export, reference_number
 
 
@@ -172,3 +178,44 @@ def stage_project_records(db: Session, *, workspace_id: int, snapshot: ProjectSn
         ticket_pairs.append((entry, ticket))
     db.flush()
     return project, ticket_pairs, mappings
+
+
+def stage_imported_history(db: Session, *, project: Project, snapshot: ProjectSnapshot, ticket_pairs):
+    """Stage historical records without granting them native actor authority."""
+    for entry, ticket in ticket_pairs:
+        for item in entry.updates:
+            db.add(TicketUpdateEntry(
+                ticket_id=ticket.id, content=item.content, created_at=item.created_at,
+                imported=True, imported_author=item.author,
+            ))
+        for item in entry.status_history:
+            db.add(TicketStatusEvent(
+                ticket_id=ticket.id, from_status=item.from_status.value,
+                to_status=item.to_status.value, note=item.note, created_at=item.created_at,
+                imported=True, imported_author=item.author,
+            ))
+        for item in entry.activity_history:
+            db.add(TicketActivityEvent(
+                ticket_id=ticket.id, event_type=item.event_type, field_name=item.field,
+                previous_value=_safe_history_value(item.previous_value),
+                new_value=_safe_history_value(item.new_value),
+                note=item.note, created_at=item.created_at, actor_type="imported",
+                imported=True, source_actor_type=item.actor_type,
+            ))
+    for item in snapshot.lifecycle_history:
+        db.add(ProjectLifecycleEvent(
+            workspace_id=project.workspace_id, project_id=project.id,
+            action=item.action, archive_reason=item.archive_reason,
+            archive_reason_note=item.archive_reason_note,
+            previous_life_context=item.previous_life_context,
+            new_life_context=item.new_life_context, created_at=item.created_at,
+            imported=True, imported_author=item.author,
+        ))
+    for item in snapshot.ai_context_policy_history:
+        db.add(ProjectAIPolicyEvent(
+            workspace_id=project.workspace_id, project_id=project.id,
+            previous_ai_context_enabled=item.previous_ai_context_enabled,
+            new_ai_context_enabled=item.new_ai_context_enabled, created_at=item.created_at,
+            imported=True, imported_author=item.author,
+        ))
+    db.flush()

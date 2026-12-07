@@ -133,14 +133,14 @@ def list_ticket_activity(
     grouped_status_event_ids = {
         event.new_value.get("status_event_id")
         for event in automatic_events
-        if event.event_type == "drawer_session_committed"
+        if not event.imported and event.event_type == "drawer_session_committed"
         and isinstance(event.new_value, dict)
         and event.new_value.get("status_event_id") is not None
     }
     grouped_activity_event_ids = {
         event_id
         for event in automatic_events
-        if event.event_type == "ai_review_applied"
+        if not event.imported and event.event_type == "ai_review_applied"
         and isinstance(event.new_value, dict)
         for event_id in event.new_value.get("activity_event_ids", [])
     }
@@ -173,6 +173,8 @@ def list_ticket_activity(
             source_id=event.id,
             event_type=event.event_type,
             actor_type=event.actor_type,
+            imported=event.imported,
+            source_actor_type=event.source_actor_type,
             actor_id=event.actor_id,
             actor_name=(
                 actor_names.get(int(event.actor_id))
@@ -189,7 +191,7 @@ def list_ticket_activity(
         # Status transitions already have an authoritative, append-only source.
         # Early foundation events may contain a duplicate status field change;
         # keep it stored for audit integrity but omit it from the unified view.
-        if event.field_name != "status"
+        if (event.imported or event.field_name != "status")
         and event.id not in grouped_activity_event_ids
     ]
     items.extend(
@@ -197,9 +199,10 @@ def list_ticket_activity(
             source_type="status_event",
             source_id=event.id,
             event_type="status_changed",
-            actor_type="user" if event.actor_user_id is not None else "local_user",
+            actor_type="imported" if event.imported else ("user" if event.actor_user_id is not None else "local_user"),
+            imported=event.imported,
             actor_id=str(event.actor_user_id) if event.actor_user_id is not None else None,
-            actor_name=actor_names.get(event.actor_user_id),
+            actor_name=event.imported_author if event.imported else actor_names.get(event.actor_user_id),
             field_name="status",
             previous_value=event.from_status,
             new_value=event.to_status,
@@ -214,9 +217,10 @@ def list_ticket_activity(
             source_type="ticket_update",
             source_id=entry.id,
             event_type="ticket_update_added",
-            actor_type="user" if entry.actor_user_id is not None else "local_user",
+            actor_type="imported" if entry.imported else ("user" if entry.actor_user_id is not None else "local_user"),
+            imported=entry.imported,
             actor_id=str(entry.actor_user_id) if entry.actor_user_id is not None else None,
-            actor_name=actor_names.get(entry.actor_user_id),
+            actor_name=entry.imported_author if entry.imported else actor_names.get(entry.actor_user_id),
             content=entry.content,
             attachment_count=attachment_count,
             created_at=entry.created_at,

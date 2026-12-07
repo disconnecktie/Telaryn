@@ -45,6 +45,8 @@ def _to_read_model(
         content=entry.content,
         created_at=entry.created_at,
         attachment_count=attachment_count,
+        imported=entry.imported,
+        imported_author=entry.imported_author,
     )
 
 

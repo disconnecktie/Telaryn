@@ -108,7 +108,8 @@ def build_project_export_snapshot(
                 "archive_reason_note": event.archive_reason_note,
                 "previous_life_context": event.previous_life_context,
                 "new_life_context": event.new_life_context,
-                "author": actor,
+                "author": event.imported_author if event.imported else actor,
+                **({"imported": True} if event.imported else {}),
                 "created_at": _iso(event.created_at),
             }
             for event, actor in lifecycle
@@ -117,7 +118,8 @@ def build_project_export_snapshot(
             {
                 "previous_ai_context_enabled": event.previous_ai_context_enabled,
                 "new_ai_context_enabled": event.new_ai_context_enabled,
-                "author": actor,
+                "author": event.imported_author if event.imported else actor,
+                **({"imported": True} if event.imported else {}),
                 "created_at": _iso(event.created_at),
             }
             for event, actor in policy_history

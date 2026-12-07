@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, String, Text, event
+from sqlalchemy import ForeignKey, String, Text, event, Boolean
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.time import utc_now
@@ -24,14 +24,16 @@ class ProjectLifecycleEvent(Base):
     project_id: Mapped[int] = mapped_column(
         ForeignKey("projects.id", ondelete="CASCADE"), index=True, nullable=False
     )
-    actor_user_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id"), index=True, nullable=False
+    actor_user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id"), index=True, nullable=True
     )
     action: Mapped[str] = mapped_column(String(20), nullable=False)
     archive_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     archive_reason_note: Mapped[str | None] = mapped_column(Text, nullable=True)
     previous_life_context: Mapped[str | None] = mapped_column(String(20), nullable=True)
     new_life_context: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    imported: Mapped[bool] = mapped_column(Boolean, default=False, server_default="0", nullable=False)
+    imported_author: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), default=utc_now, nullable=False
     )

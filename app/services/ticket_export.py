@@ -58,6 +58,8 @@ def _safe_history_value(value: Any) -> Any:
 
 
 def _actor_name(record: Any) -> str | None:
+    if getattr(record, "imported", False):
+        return record.imported_author
     actor = getattr(record, "actor", None)
     return getattr(actor, "display_name", None) if actor is not None else None
 
@@ -161,6 +163,7 @@ def build_ticket_export_snapshot(
             {
                 "content": item.content,
                 "author": _actor_name(item),
+                **({"imported": True} if item.imported else {}),
                 "created_at": _iso(item.created_at),
                 "attachment_count": len(item.attachments),
             }
@@ -172,6 +175,7 @@ def build_ticket_export_snapshot(
                 "to": _enum_value(item.to_status),
                 "note": item.note,
                 "author": _actor_name(item),
+                **({"imported": True} if item.imported else {}),
                 "created_at": _iso(item.created_at),
             }
             for item in status_events
@@ -183,7 +187,8 @@ def build_ticket_export_snapshot(
                 "previous_value": _safe_history_value(item.previous_value),
                 "new_value": _safe_history_value(item.new_value),
                 "note": item.note,
-                "actor_type": item.actor_type,
+                "actor_type": item.source_actor_type if item.imported else item.actor_type,
+                **({"imported": True} if item.imported else {}),
                 "created_at": _iso(item.created_at),
             }
             for item in activity_events
