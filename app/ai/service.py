@@ -3,6 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.ai.base import AIProvider, AIReviewResult
+from app.ai.decomposition import normalized_child_text
 from app.core.time import utc_now
 from app.ai.context import (
     AcceptanceCriterionContext,
@@ -20,6 +21,27 @@ from app.services.ticket_activity import (
     add_ticket_activity_event,
     subtask_activity_snapshot,
 )
+
+
+def _unique_additions(items, existing, label):
+    seen = {normalized_child_text(value) for value in existing}
+    result = []
+    for item in items:
+        key = normalized_child_text(label(item))
+        if key and key not in seen:
+            result.append(item)
+            seen.add(key)
+    return result
+
+
+def _deduplicate_review(result, context):
+    result.acceptance_criteria = _unique_additions(
+        result.acceptance_criteria, [item.text for item in context.acceptance_criteria], lambda item: item.text
+    )
+    result.suggested_subtasks = _unique_additions(
+        result.suggested_subtasks, [item.title for item in context.subtasks], lambda item: item.title
+    )
+    return result
 
 
 class AIReviewService:
@@ -75,16 +97,7 @@ class AIReviewService:
 
             result = self.provider.review_ticket(context)
 
-            # Avoid proposing criteria the ticket already records.
-            existing_criteria = {
-                criterion.text.strip().lower()
-                for criterion in context.acceptance_criteria
-            }
-            result.acceptance_criteria = [
-                criterion
-                for criterion in result.acceptance_criteria
-                if criterion.text.strip().lower() not in existing_criteria
-            ]
+            _deduplicate_review(result, context)
 
             review.suggested_title = result.suggested_title
             review.suggested_description = result.suggested_description
@@ -144,27 +157,7 @@ class AIReviewService:
             and revision.suggested_text.strip()
         ]
 
-        # A draft can already contain human-authored structure, so only return
-        # additions that do not duplicate it.
-        existing_subtasks = {
-            subtask.title.strip().lower() for subtask in context.subtasks
-        }
-        result.suggested_subtasks = [
-            subtask
-            for subtask in result.suggested_subtasks
-            if subtask.title.strip().lower()
-            not in existing_subtasks
-        ]
-
-        existing_criteria = {
-            criterion.text.strip().lower()
-            for criterion in context.acceptance_criteria
-        }
-        result.acceptance_criteria = [
-            criterion
-            for criterion in result.acceptance_criteria
-            if criterion.text.strip().lower() not in existing_criteria
-        ]
+        _deduplicate_review(result, context)
 
         return result
 

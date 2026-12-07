@@ -19,6 +19,7 @@ from app.ai.base import (
 )
 from app.ai.context import WorkContext
 from app.ai.provenance import SuggestionBasis
+from app.ai.decomposition import DECOMPOSITION_GUIDANCE, MAX_REVIEW_CHILD_ITEMS
 from app.ai.project_review import ProjectReviewResult
 from app.ai.progress_review import (
     ProgressReviewContext,
@@ -168,7 +169,10 @@ PROJECT_REVIEW_INSTRUCTIONS = (
     "recommend_current_focus targets an active Ticket and contains no proposed changes. Leave every unrelated "
     "proposed_changes field null or empty. Use changes_proposed only when proposals is non-empty, and use another "
     "outcome when proposals is empty. Omit any item you cannot ground within these rules. "
-    "It is valid—and preferred when appropriate—to report no material concerns or findings without changes."
+    "For new and added subtasks use objects with title and description (null only when no detail is needed). "
+    "Do not return legacy title-only strings for new suggestions. "
+    "It is valid—and preferred when appropriate—to report no material concerns or findings without changes. "
+    + DECOMPOSITION_GUIDANCE
 )
 
 
@@ -453,8 +457,8 @@ class OpenAIProvider(AIProvider):
                     "Review each existing subtask and acceptance criterion. When a clearer, "
                     "more testable version is materially needed, propose a revision keyed to "
                     "its numeric source index. Do not rewrite items that are already clear. "
-                    "Return no more than five additions and five revisions for each structure "
-                    "type. Keep rationales and summaries concise. Never invent new facts. "
+                    "Keep rationales and summaries concise. Never invent new facts. "
+                    + DECOMPOSITION_GUIDANCE +
                     "Priority must be one of: low, medium, high, critical. "
                     "Ticket type must be one of: task, problem, request, research, development. "
                     "Separate missing requirements from optional recommendations. "
@@ -508,6 +512,14 @@ class OpenAIProvider(AIProvider):
                 "The AI provider returned an invalid structured review."
             ) from error
 
+        if any(len(items) > MAX_REVIEW_CHILD_ITEMS for items in (
+            data.acceptance_criteria, data.suggested_subtasks,
+            data.subtask_revisions, data.acceptance_criteria_revisions,
+        )):
+            raise AIProviderInvalidResponseError(
+                "Ticket Review exceeded the defensive limit of 20 items per child-item category. Review a smaller scope."
+            )
+
         return AIReviewResult(
             suggested_title=data.suggested_title,
             suggested_description=data.suggested_description,
@@ -525,7 +537,7 @@ class OpenAIProvider(AIProvider):
             ],
             acceptance_criteria=[
                 AISuggestedAcceptanceCriterion(text=item.text, basis=item.basis)
-                for item in data.acceptance_criteria[:5]
+                for item in data.acceptance_criteria
             ],
             suggested_subtasks=[
                 AISuggestedSubtask(
@@ -533,7 +545,7 @@ class OpenAIProvider(AIProvider):
                     description=item.description,
                     basis=item.basis,
                 )
-                for item in data.suggested_subtasks[:5]
+                for item in data.suggested_subtasks
             ],
             subtask_revisions=[
                 AISubtaskRevision(
@@ -543,7 +555,7 @@ class OpenAIProvider(AIProvider):
                     rationale=item.rationale,
                     basis=item.basis,
                 )
-                for item in data.subtask_revisions[:5]
+                for item in data.subtask_revisions
             ],
             acceptance_criteria_revisions=[
                 AIAcceptanceCriterionRevision(
@@ -552,6 +564,6 @@ class OpenAIProvider(AIProvider):
                     rationale=item.rationale,
                     basis=item.basis,
                 )
-                for item in data.acceptance_criteria_revisions[:5]
+                for item in data.acceptance_criteria_revisions
             ],
         )

@@ -7,6 +7,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.ai.provenance import SuggestionBasis
+from app.ai.decomposition import MAX_REVIEW_CHILD_ITEMS
 
 
 class _StrictModel(BaseModel):
@@ -82,13 +83,18 @@ class ProjectReviewGuidance(_StrictModel):
     evidence: list[ProjectReviewEvidence] = Field(max_length=5)
 
 
+class ProjectReviewProposedSubtask(_StrictModel):
+    title: TitleText
+    description: LongText | None
+
+
 class ProjectReviewProposedChanges(_StrictModel):
     title: TitleText | None
     description: LongText | None
     priority: Literal["low", "medium", "high", "critical"] | None
     ticket_type: Literal["task", "problem", "request", "research", "development"] | None
-    acceptance_criteria: list[ShortText] = Field(max_length=20)
-    subtasks: list[ShortText] = Field(max_length=20)
+    acceptance_criteria: list[ShortText] = Field(max_length=MAX_REVIEW_CHILD_ITEMS)
+    subtasks: list[ProjectReviewProposedSubtask | TitleText] = Field(max_length=MAX_REVIEW_CHILD_ITEMS)
     project_description: LongText | None
     project_purpose: LongText | None
     project_why_it_matters: LongText | None

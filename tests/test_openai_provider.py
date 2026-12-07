@@ -80,9 +80,9 @@ def test_openai_review_is_schema_constrained_concise_and_bounded(monkeypatch):
     assert options["text"]["verbosity"] == "low"
     assert options["text"]["format"]["type"] == "json_schema"
     assert options["text"]["format"]["strict"] is True
-    assert len(result.acceptance_criteria) == 5
+    assert len(result.acceptance_criteria) == 6
     assert result.acceptance_criteria[0].basis.value == "inferred"
-    assert len(result.acceptance_criteria_revisions) == 5
+    assert len(result.acceptance_criteria_revisions) == 6
 
 
 class _FakeWorkIntakeResponses:

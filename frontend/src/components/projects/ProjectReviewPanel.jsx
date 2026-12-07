@@ -123,7 +123,7 @@ function ProposedChanges({ changes }) {
           <dt>{formatFieldName(field)}</dt>
           <dd>
             {Array.isArray(value) ? (
-              <ul>{value.map((item) => <li key={item}>{item}</li>)}</ul>
+              <ul>{value.map((item, index) => <li key={index}>{typeof item === "string" ? item : <><strong>{item.title}</strong>{item.description && <p>{item.description}</p>}</>}</li>)}</ul>
             ) : (
               String(value)
             )}
@@ -144,8 +144,10 @@ const DECISION_LABELS = {
 
 function EditableProposal({ proposal, value, onCancel, onSave, saving }) {
   const [draft, setDraft] = useState(() => structuredClone(value || proposal.proposed_changes));
-  const fields = Object.entries(draft).filter(([, fieldValue]) => (
-    fieldValue !== null && fieldValue !== "" && (!Array.isArray(fieldValue) || fieldValue.length)
+  const fields = Object.entries(draft).filter(([field, fieldValue]) => (
+    field === "subtasks" ? (proposal.proposal_type === "create_ticket" || proposal.proposal_type === "add_subtasks") :
+    field === "acceptance_criteria" ? (proposal.proposal_type === "create_ticket" || proposal.proposal_type === "add_acceptance_criteria") :
+    fieldValue !== null && fieldValue !== ""
   ));
 
   function updateField(field, nextValue, originalValue) {
@@ -157,10 +159,50 @@ function EditableProposal({ proposal, value, onCancel, onSave, saving }) {
     }));
   }
 
+  function updateChild(field, index, value) {
+    setDraft((current) => ({ ...current, [field]: current[field].map((item, i) => i === index ? value : item) }));
+  }
+
+  function removeChild(field, index) {
+    setDraft((current) => ({ ...current, [field]: current[field].filter((_, i) => i !== index) }));
+  }
+
+  function addChild(field) {
+    setDraft((current) => ({ ...current, [field]: [...current[field], field === "subtasks" ? { title: "", description: null } : ""] }));
+  }
+
+  const invalidChildren = (draft.subtasks || []).some((item) => !(typeof item === "string" ? item : item.title).trim()) ||
+    (draft.acceptance_criteria || []).some((item) => !item.trim()) ||
+    (proposal.proposal_type === "add_subtasks" && !draft.subtasks.length) ||
+    (proposal.proposal_type === "add_acceptance_criteria" && !draft.acceptance_criteria.length);
+
   return (
     <div className="project-review-editor">
       <p>Edit the candidate only. Telaryn’s original proposal remains unchanged.</p>
-      {fields.map(([field, fieldValue]) => (
+      {fields.map(([field, fieldValue]) => Array.isArray(fieldValue) ? (
+        <fieldset key={field} className="project-review-child-editor">
+          <legend>{formatFieldName(field)}</legend>
+          {fieldValue.map((item, index) => {
+            const subtask = field === "subtasks";
+            const value = subtask && typeof item === "string" ? { title: item, description: null } : item;
+            return <div key={index}>
+              <label>
+                <span>{subtask ? "Subtask title" : "Acceptance criterion"} {index + 1}</span>
+                <textarea rows={2} maxLength={subtask ? 200 : 500} value={subtask ? value.title : value}
+                  onChange={(event) => updateChild(field, index, subtask ? { ...value, title: event.target.value } : event.target.value)} />
+              </label>
+              {subtask && <label>
+                <span>Subtask description {index + 1}</span>
+                <textarea rows={3} maxLength={5000} value={value.description || ""}
+                  onChange={(event) => updateChild(field, index, { ...value, description: event.target.value || null })} />
+              </label>}
+              <button type="button" onClick={() => removeChild(field, index)}>Remove {subtask ? "subtask" : "criterion"} {index + 1}</button>
+            </div>;
+          })}
+          <button type="button" disabled={fieldValue.length >= 20} onClick={() => addChild(field)}>Add {field === "subtasks" ? "subtask" : "criterion"}</button>
+          {fieldValue.length >= 20 && <p>Maximum 20 items per category.</p>}
+        </fieldset>
+      ) : (
         <label key={field}>
           <span>{formatFieldName(field)}</span>
           {field === "priority" || field === "ticket_type" ? (
@@ -183,7 +225,7 @@ function EditableProposal({ proposal, value, onCancel, onSave, saving }) {
         </label>
       ))}
       <div>
-        <button type="button" disabled={saving} onClick={() => onSave(draft)}>Save candidate</button>
+        <button type="button" disabled={saving || invalidChildren} onClick={() => onSave(draft)}>Save candidate</button>
         <button type="button" disabled={saving} onClick={onCancel}>Cancel</button>
       </div>
     </div>
