@@ -685,3 +685,21 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+
+.project-review-child-editor {
+  min-width: 0;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+  padding: 12px;
+  display: grid;
+  gap: 12px;
+}
+.project-review-child-editor > div {
+  display: grid;
+  gap: 6px;
+}
+.project-review-child-editor textarea {
+  width: 100%;
+  box-sizing: border-box;
+}

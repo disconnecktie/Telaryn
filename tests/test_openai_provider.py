@@ -208,3 +208,31 @@ def test_work_intake_safely_bounds_valid_provider_lists(monkeypatch):
     assert len(result.questions) == 5
     assert all(len(ticket.acceptance_criteria) == 7 for ticket in result.proposed_tickets)
     assert all(len(ticket.subtasks) == 7 for ticket in result.proposed_tickets)
+
+
+def test_ticket_review_allows_zero_subtasks_and_rejects_excess(monkeypatch):
+    import pytest
+    from app.ai.base import AIProviderInvalidResponseError
+
+    monkeypatch.setattr(openai_provider, "OpenAI", _FakeOpenAI)
+    provider = openai_provider.OpenAIProvider(
+        api_key="test-key", model="test-model", timeout_seconds=45,
+        max_output_tokens=3500, reasoning_effort="low",
+    )
+    context = WorkContext(title="Rename a label", description=None, project_name=None,
+                          status="ready", priority="medium", ticket_type="task")
+    original = provider.client.responses.create
+    def response_with_count(count):
+        def create(**options):
+            data = json.loads(original(**options).output_text)
+            data["suggested_subtasks"] = [
+                {"title": f"Step {i}", "description": None, "basis": "inferred"}
+                for i in range(count)
+            ]
+            return _FakeResponse(json.dumps(data))
+        return create
+    provider.client.responses.create = response_with_count(0)
+    assert provider.review_ticket(context).suggested_subtasks == []
+    provider.client.responses.create = response_with_count(21)
+    with pytest.raises(AIProviderInvalidResponseError, match="defensive limit"):
+        provider.review_ticket(context)

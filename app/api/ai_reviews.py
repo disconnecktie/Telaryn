@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.ai.factory import get_ai_provider
-from app.ai.base import AIProviderError, AIProviderTimeoutError
+from app.ai.base import AIProviderError, AIProviderTimeoutError, AIProviderInvalidResponseError
 from app.ai.service import AIReviewService
 from app.db.session import get_db
 from app.core.diagnostics import log_diagnostic_event
@@ -150,6 +150,8 @@ def create_ai_review(
                 "please retry when ready."
             ),
         ) from error
+    except AIProviderInvalidResponseError as error:
+        raise HTTPException(status_code=502, detail="Telaryn AI returned an invalid review or exceeded the 20-item child-category limit. No ticket changes were made. Retry with a smaller scope.") from error
     except AIProviderError as error:
         log_diagnostic_event(
             "ai_operation",
