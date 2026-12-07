@@ -25,6 +25,7 @@ function Messages({ title, items }) {
 export default function ProjectImportPanel({ onImported }) {
   const dialogRef = useRef(null);
   const triggerRef = useRef(null);
+  const fileRef = useRef(null);
   const running = useRef(false);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
@@ -37,6 +38,7 @@ export default function ProjectImportPanel({ onImported }) {
   function reset() {
     setFile(null); setPreview(null); setResult(null); setError("");
     setApproved(false); setRefreshFailed(false);
+    if (fileRef.current) fileRef.current.value = "";
   }
 
   function close() {
@@ -126,7 +128,7 @@ export default function ProjectImportPanel({ onImported }) {
       </> : <>
         <p>Create a new project from a Telaryn JSON export. Existing work will not be merged or overwritten.</p>
         <label className="project-import-file">Project export (.json, up to 20 MiB)
-          <input type="file" accept=".json,application/json" disabled={!!busy} onChange={chooseFile} />
+          <input ref={fileRef} type="file" accept=".json,application/json" disabled={!!busy} onChange={chooseFile} />
         </label>
         {error && <p role="alert">{error}</p>}
         {preview && <>

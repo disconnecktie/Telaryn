@@ -1591,3 +1591,9 @@ html[data-theme="kruszynko"] .project-header-buttons .project-archive-button {
     align-items: stretch;
   }
 }
+
+/* Keep the two project creation actions together, including empty workspaces. */
+.project-navigator-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+.project-navigator-actions > button { width: 100%; margin: 0; padding: 9px 8px; font-size: 12px; }
+.project-navigator-actions > button:only-of-type { grid-column: 1 / -1; }
+.projects-workspace .project-empty-state { margin-top: 0; }

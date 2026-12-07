@@ -1,6 +1,7 @@
 // Owns bounded active and archived Project discovery without mixing lifecycle states.
 import { useEffect, useMemo, useState } from "react";
 
+import ProjectImportPanel from "./ProjectImportPanel";
 import { localProjectReference } from "../../projectReference";
 import {
   ARCHIVE_REASONS,
@@ -58,6 +59,7 @@ function ProjectNavigator({
   unassignedTickets,
   onSelectProject,
   onCreateProject,
+  onProjectImported,
 }) {
   const selectedIsArchived = archivedProjects.some(
     (project) => project.id === selectedProjectId
@@ -256,15 +258,12 @@ function ProjectNavigator({
           )}
         </div>
 
-        {collection === "active" && (
-          <button
-            type="button"
-            className="secondary-button project-navigator-create"
-            onClick={onCreateProject}
-          >
+        <div className="project-navigator-actions">
+          <button type="button" className="secondary-button project-navigator-create" onClick={onCreateProject}>
             + New Project
           </button>
-        )}
+          {onProjectImported && <ProjectImportPanel onImported={onProjectImported} />}
+        </div>
       </div>
     </aside>
   );

@@ -4,7 +4,6 @@ import { localTicketReference } from "../ticketReference";
 import { localProjectReference } from "../projectReference";
 import ProjectContextPanel, { ProjectPublicReference } from "../components/projects/ProjectContextPanel";
 import ProjectExportButton from "../components/projects/ProjectExportButton";
-import ProjectImportPanel from "../components/projects/ProjectImportPanel";
 import ProjectLifecycle from "../components/projects/ProjectLifecycle";
 import ProjectNavigator from "../components/projects/ProjectNavigator";
 import ProjectReviewPanel from "../components/projects/ProjectReviewPanel";
@@ -497,20 +496,9 @@ function ProjectsView({
     <main className="main-content projects-page">
       <div className="topbar">
         <div><p className="eyebrow">PROJECTS</p><h1>See the bigger picture.</h1></div>
-        {onProjectImported && <ProjectImportPanel onImported={async (result) => {
-          await onProjectImported(result);
-          selectProject(result.project_id);
-        }} />}
       </div>
 
-      {projects.length === 0 && archivedProjects.length === 0 && unassignedTickets.length === 0 ? (
-        <section className="project-empty-state">
-          <h3>Create your first project.</h3>
-          <p>Projects group related tickets so you can see progress and keep larger outcomes organized.</p>
-          <button className="secondary-button" onClick={onCreateProject}>Create Project</button>
-        </section>
-      ) : (
-        <div className="projects-workspace">
+      <div className="projects-workspace">
           <ProjectNavigator
             projects={projects}
             archivedProjects={archivedProjects}
@@ -522,10 +510,20 @@ function ProjectsView({
             unassignedTickets={unassignedTickets}
             onSelectProject={selectProject}
             onCreateProject={onCreateProject}
+            onProjectImported={onProjectImported ? async (result) => {
+              await onProjectImported(result);
+              selectProject(result.project_id);
+            } : undefined}
           />
-          <div className="project-detail-column">{renderSelectedProject()}</div>
-        </div>
-      )}
+          <div className="project-detail-column">
+            {projects.length === 0 && archivedProjects.length === 0 && unassignedTickets.length === 0 ? (
+              <section className="project-empty-state">
+                <h3>Create or import your first project.</h3>
+                <p>Projects group related tickets so you can see progress and keep larger outcomes organized.</p>
+              </section>
+            ) : renderSelectedProject()}
+          </div>
+      </div>
     </main>
   );
 }

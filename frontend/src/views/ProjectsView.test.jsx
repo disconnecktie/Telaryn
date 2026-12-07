@@ -125,3 +125,15 @@ describe("ProjectNavigator collection switching", () => {
     expect(onSelectProject).toHaveBeenLastCalledWith(null);
   });
 });
+
+
+describe("ProjectNavigator import placement", () => {
+  it("keeps create and import actions accessible in an empty workspace", () => {
+    render(<ProjectNavigator projects={[]} tickets={[]} unassignedTickets={[]}
+      selectedProjectId={null} onSelectProject={vi.fn()} onCreateProject={vi.fn()}
+      onProjectImported={vi.fn()} />);
+    const navigator = screen.getByRole("complementary", { name: "Project Navigator" });
+    expect(navigator).toContainElement(screen.getByRole("button", { name: "+ New Project" }));
+    expect(navigator).toContainElement(screen.getByRole("button", { name: "Import Project" }));
+  });
+});
