@@ -64,3 +64,71 @@ test("renders an intentional public fallback for unknown routes", () => {
   expect(screen.getByRole("heading", { name: "That page does not exist." })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Return to Telaryn" })).toHaveAttribute("href", "/");
 });
+
+test.each(["Return to the journal", "← Engineering Journal"])("restores journal scroll when returning via %s", (returnLabel) => {
+  renderRoute("/devlog");
+  document.documentElement.scrollTop = 860;
+  fireEvent.click(screen.getByRole("link", { name: "Why I Built Telaryn" }));
+  expect(screen.getByRole("heading", { name: "Why I Built Telaryn" })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(0);
+  document.documentElement.scrollTop = 240;
+  fireEvent.click(screen.getByRole("link", { name: returnLabel, exact: false }));
+  expect(screen.getByRole("heading", { name: "From rough idea to working system." })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(860);
+});
+
+test("a directly opened journal chapter returns to the top of the index", () => {
+  renderRoute("/devlog/why-i-built-telaryn");
+  document.documentElement.scrollTop = 420;
+  fireEvent.click(screen.getByRole("link", { name: /Return to the journal/ }));
+  expect(screen.getByRole("heading", { name: "From rough idea to working system." })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(0);
+});
+
+test.each(["/about", "/about-jay", "/devlog", "/devlog/why-i-built-telaryn", "/getting-started", "/privacy", "/terms"])("offers back to top after scrolling on %s", (route) => {
+  renderRoute(route);
+  document.documentElement.scrollTop = 0;
+  fireEvent.scroll(window);
+  expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  document.documentElement.scrollTop = 650;
+  fireEvent.scroll(window);
+  const button = screen.getByRole("button", { name: "Back to top" });
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {
+    document.documentElement.scrollTop = 0;
+    fireEvent.scroll(window);
+  });
+  try {
+    fireEvent.click(button);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(document.querySelector("#public-content") || document.querySelector("main")).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  } finally {
+    scrollTo.mockRestore();
+  }
+});
+
+test("back to top respects reduced motion", () => {
+  renderRoute("/devlog");
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  try {
+    document.documentElement.scrollTop = 650;
+    fireEvent.scroll(window);
+    fireEvent.click(screen.getByRole("button", { name: "Back to top" }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+  } finally {
+    scrollTo.mockRestore();
+    vi.unstubAllGlobals();
+    document.documentElement.scrollTop = 0;
+    fireEvent.scroll(window);
+  }
+});
+
+test.each(["/", "/login", "/missing-page"])("does not offer back to top outside Explore pages on %s", (route) => {
+  renderRoute(route);
+  document.documentElement.scrollTop = 650;
+  fireEvent.scroll(window);
+  expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  document.documentElement.scrollTop = 0;
+  fireEvent.scroll(window);
+});

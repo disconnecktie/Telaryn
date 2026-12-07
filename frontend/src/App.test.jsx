@@ -324,9 +324,14 @@ describe('Telaryn application smoke tests', () => {
       && element.textContent === 'AI proposes. Humans approve. Telaryn records. Privacy protects every step.'
     ))).toBeInTheDocument()
     expect(screen.queryByText('Refactor the frontend')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to top' })).not.toBeInTheDocument()
+    document.documentElement.scrollTop = 650
+    fireEvent.scroll(window)
+    expect(screen.getByRole('button', { name: 'Back to top' })).toBeInTheDocument()
 
     await user.click(screen.getByRole('button', { name: 'Sign In to Your Workspace' }))
     expect(await screen.findByRole('heading', { name: 'Welcome back.' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to top' })).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Back to Telaryn' }))
     expect(await screen.findByRole('heading', { name: 'Every action has a purpose.' })).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Sign In to Your Workspace' }))
@@ -337,6 +342,11 @@ describe('Telaryn application smoke tests', () => {
     expect(login).toHaveBeenCalledWith('jay@example.com', 'correct horse battery staple')
     expect(await screen.findByRole('heading', { name: 'Your next move, clearly.' })).toBeInTheDocument()
     expect(screen.queryByText(/register/i)).not.toBeInTheDocument()
+    document.documentElement.scrollTop = 650
+    fireEvent.scroll(window)
+    expect(screen.queryByRole('button', { name: 'Back to top' })).not.toBeInTheDocument()
+    document.documentElement.scrollTop = 0
+    fireEvent.scroll(window)
   })
 
   test('publishes the RC1 identity, stable policy links, and support contacts before sign-in', async () => {

@@ -1,6 +1,7 @@
 // Browser router: adds stable public URLs around the existing Telaryn product coordinator.
 
 import { Navigate, Route, Routes, useLocation } from "react-router-dom";
+import PublicBackToTop from "./components/public/PublicBackToTop";
 
 import App from "./App";
 import PublicPageLayout from "./components/public/PublicPageLayout";
@@ -32,8 +33,22 @@ function ProductRoute() {
   return <App />;
 }
 
+const EXPLORE_PATHS = new Set([
+  "/about", "/about-jay", "/devlog", "/getting-started", "/privacy", "/terms",
+]);
+
+function ExploreBackToTop() {
+  const { pathname } = useLocation();
+  const path = pathname.replace(/\/$/, "") || "/";
+  // The landing view owns its button, including on the signed-out root.
+  return path !== "/about" && (EXPLORE_PATHS.has(path) || /^\/devlog\/[^/]+$/.test(path))
+    ? <PublicBackToTop />
+    : null;
+}
+
 export default function RouterApp() {
   return (
+    <>
     <Routes>
       <Route path="/" element={<ProductRoute />} />
       <Route path="/login" element={<LoginPage />} />
@@ -49,5 +64,7 @@ export default function RouterApp() {
         <Route path="*" element={<NotFoundPage />} />
       </Route>
     </Routes>
+    <ExploreBackToTop />
+    </>
   );
 }

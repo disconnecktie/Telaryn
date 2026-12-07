@@ -133,6 +133,171 @@ export const devlogEntries = [
       { type: "paragraph", text: "The production foundation followed on September 26, along with invitation delivery and first-run guidance. RC1 marked the point where Telaryn could be discussed as a real, operated product while still being honest about its early-release status." },
       { type: "quote", text: "A release candidate is not the end of development. It is the point where readiness becomes a claim that must be supported with evidence." }
     ]
+  },
+  {
+    "slug": "publishing-source-without-publishing-operations",
+    "title": "Publishing the Source Without Publishing the Operations",
+    "date": "2026-11-10",
+    "chapter": "Disclosure · Source and trust",
+    "summary": "Making Telaryn's source available required a deliberate distinction between transparency, software rights, and operational access.",
+    "tags": [
+      "Source availability",
+      "Security",
+      "Release governance"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "A working production service and a publicly reviewable codebase are different achievements. Publishing Telaryn's source meant deciding what could be disclosed without exposing private operational material or weakening the boundaries of the running application."
+      },
+      {
+        "type": "heading",
+        "text": "Transparency needed its own release gate"
+      },
+      {
+        "type": "paragraph",
+        "text": "The November publication work reviewed retained repository history, third-party dependencies and artwork, licensing, public policies, and deployment documentation. The source boundary and history audits became repeatable checks rather than a one-time inspection."
+      },
+      {
+        "type": "points",
+        "items": [
+          "Source availability does not imply an open-source license.",
+          "Private deployment material stays outside the published source boundary.",
+          "Approval to publish source does not authorize a production deployment."
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "The source publication milestone was recorded on November 10. Subsequent work continued in the same reviewed repository, retaining independent operational safeguards."
+      }
+    ]
+  },
+  {
+    "slug": "when-the-tool-became-its-own-customer",
+    "title": "When the Tool Became Its Own Customer",
+    "date": "2026-12-05",
+    "chapter": "Practice · Dogfooding",
+    "summary": "Planning a small puzzle application exposed limitations in Telaryn that ordinary feature development had missed.",
+    "tags": [
+      "Dogfooding",
+      "Project Review",
+      "Product feedback"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "A new project to build a daily Cryptoquote puzzle offered a practical test of Telaryn's original premise: turn a rough idea into actionable work. Instead of inventing another feature for the tracker, the goal was to use it to build something else."
+      },
+      {
+        "type": "paragraph",
+        "text": "That exercise exposed an approved Project Review batch that could not be applied, along with awkward mobile action styling. The December 5 correction separated new-ticket proposals from existing-field conflict detection and improved the mobile presentation."
+      },
+      {
+        "type": "heading",
+        "text": "A saved proposal is not yet an executable plan"
+      },
+      {
+        "type": "paragraph",
+        "text": "The next limitation was more subtle. Generated tickets could have useful titles and descriptions while still lacking the acceptance criteria and subtasks needed to implement them. Applying a batch also exposed stale client-side state. Both were recorded as work to improve before the puzzle project became the primary development focus."
+      },
+      {
+        "type": "paragraph",
+        "text": "Using the application for a real project made these problems visible in a way that isolated feature checks had not. The next development priorities came from actual friction rather than an expanding wish list."
+      }
+    ]
+  },
+  {
+    "slug": "making-production-the-authoritative-workspace",
+    "title": "Making Production the Authoritative Workspace",
+    "date": "2026-12-06",
+    "chapter": "Portability · Trusting the migration",
+    "summary": "A complete development backlog moved from the local environment to production through Telaryn's own import workflow, with reconciliation rather than guesswork.",
+    "tags": [
+      "Project import",
+      "PostgreSQL",
+      "Data fidelity"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "The development backlog had lived locally since the earliest version of Atlas. Moving it to production was not simply a matter of copying a database. Telaryn needed a portable, authenticated import workflow that respected workspace isolation, preserved work and historical context, and could be reused by other users."
+      },
+      {
+        "type": "heading",
+        "text": "Preview first, commit once"
+      },
+      {
+        "type": "points",
+        "items": [
+          "Validate supported export versions and bounded file sizes before writing.",
+          "Preview conflicts, record counts, and unsupported content before explicit approval.",
+          "Assign environment-local references while retaining stable public references and original history provenance.",
+          "Commit the supported project data transactionally; reject duplicates and leave existing work intact."
+        ]
+      },
+      {
+        "type": "paragraph",
+        "text": "The production path exposed two failures that local rehearsals had not: a gateway request-size limit and a PostgreSQL enum missing the deferred subtask state. The fixes added bounded gateway verification and a representative 150-ticket PostgreSQL import test covering rollback, replay, provenance, and round-trip fidelity."
+      },
+      {
+        "type": "heading",
+        "text": "Reconcile the result, not just the response"
+      },
+      {
+        "type": "paragraph",
+        "text": "The final source export, import summary, and production export were compared. All 106 tickets, 1,283 acceptance criteria, 908 subtasks, and 600 historical records were preserved, alongside the project itself: 2,898 records in total. The normalized supported snapshots matched after accounting for expected local reference changes, export timestamps, and imported-history markers."
+      },
+      {
+        "type": "paragraph",
+        "text": "Attachments and saved AI reviews were explicitly outside the supported export format. The successful reconciliation established production as the authoritative workspace for Telaryn's own development while retaining the local environment for engineering and testing."
+      }
+    ]
+  },
+  {
+    "slug": "keeping-the-interface-honest-after-ai-approval",
+    "title": "Keeping the Interface Honest After AI Approval",
+    "date": "2026-12-06",
+    "chapter": "Execution · Authoritative state",
+    "summary": "An approved change is only useful when the application shows what was actually saved, without destroying unrelated work.",
+    "tags": [
+      "React",
+      "State synchronization",
+      "Regression testing"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "The production migration made it possible to manage Telaryn's development in Telaryn itself. The next improvement addressed a basic trust issue: after a successful AI-assisted operation, the interface could continue showing old ticket data."
+      },
+      {
+        "type": "heading",
+        "text": "A successful write and a successful read are different events"
+      },
+      {
+        "type": "paragraph",
+        "text": "The synchronization change reused the existing authoritative collection refresh rather than adding another independent state mechanism. Project Review, Ticket Review, Progress Review, and project import were connected to that path; project summary invalidation also covered ticket creation."
+      },
+      {
+        "type": "paragraph",
+        "text": "The failure boundary mattered as much as the happy path. A rejected apply must not appear saved. An acknowledged write followed by a failed read must not encourage a duplicate apply. The interface gained a refresh-only retry, and an in-flight review regression checked that an unrelated unsaved ticket draft survived the refresh."
+      },
+      {
+        "type": "paragraph",
+        "text": "The final reviewed change passed 206 frontend tests across 38 files as well as the other source and security checks. A production smoke test confirmed that three newly approved tickets appeared without a manual browser refresh. Broader production acceptance remained open."
+      },
+      {
+        "type": "heading",
+        "text": "The next problems were now visible"
+      },
+      {
+        "type": "paragraph",
+        "text": "The same test exposed unreadable structured activity values and sparse generated ticket scope. Imported history also needed more readable presentation without losing its original audit details. Those findings became explicit follow-on work rather than being treated as evidence that every workflow was finished."
+      },
+      {
+        "type": "quote",
+        "text": "The interface must communicate what was saved, not merely what was proposed."
+      }
+    ]
   }
 ];
 

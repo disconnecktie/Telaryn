@@ -324,3 +324,36 @@
   .devlog-card__footer,
   .devlog-entry__footer { align-items: flex-start; flex-direction: column; }
 }
+
+/* A quiet, keyboard-accessible shortcut for long public Explore pages. */
+.public-back-to-top {
+  position: fixed;
+  z-index: 20;
+  right: max(24px, env(safe-area-inset-right));
+  bottom: max(24px, env(safe-area-inset-bottom));
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 10px 15px;
+  border: 1px solid #54708e;
+  border-radius: 999px;
+  background: #172536;
+  color: #e4effc;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 750;
+  cursor: pointer;
+}
+
+.public-back-to-top:hover { background: #254874; border-color: #91b9e5; }
+.public-back-to-top:focus-visible { outline: 2px solid #b9d8ff; outline-offset: 3px; }
+
+@media (max-width: 760px) {
+  .public-back-to-top {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+  }
+}
