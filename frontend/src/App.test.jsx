@@ -595,7 +595,7 @@ describe('Telaryn application smoke tests', () => {
     ).toBeInTheDocument()
   })
 
-  test('refreshes project tickets, progress and Current Focus after approved Project Review without reopening the project', async () => {
+  test('refreshes project tickets, progress and Current Focus after approved Project Review while preserving an unrelated new ticket draft', async () => {
     const changes = { title: 'New puzzle engine', description: 'Synthetic work', priority: 'high', ticket_type: 'development', acceptance_criteria: ['Puzzle is valid'], subtasks: ['Build engine'] }
     const approved = { proposal_index: 0, decision: 'approved', application_id: null }
     getProjectReviews.mockResolvedValue([{
@@ -614,7 +614,10 @@ describe('Telaryn application smoke tests', () => {
     await user.click(await screen.findByRole('button', { name: 'Open Full Review' }))
     await user.click(await screen.findByRole('button', { name: 'Review Approved Changes' }))
     const work = await getMyWork()
+    let finishApply
+    const pendingApply = new Promise(resolve => { finishApply = resolve })
     applyProjectReview.mockImplementationOnce(async () => {
+      await pendingApply
       getTickets.mockResolvedValue([...tickets, { ...tickets[0], id: 99, workspace_ticket_number: 99, title: 'New puzzle engine', status: 'ready' }])
       getProjectReviewDecisions.mockResolvedValue([{ ...approved, application_id: 3 }])
       getProjectWorkOverview.mockResolvedValue({ tickets: { total: 5, active: 3, blocked: 1, in_progress: 1, review: 0, done: 1 }, acceptance_criteria: { total: 6, completed: 3, deferred: 1 }, subtasks: { total: 7, completed: 4, deferred: 2 }, attention: [] })
@@ -622,8 +625,21 @@ describe('Telaryn application smoke tests', () => {
       return { id: 3, proposal_indexes: [0] }
     })
     await user.click(await screen.findByRole('button', { name: 'Apply 1 Approved Change' }))
-    expect(await screen.findByText(/Applied 1 approved change atomically/)).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '+ New Ticket' }))
+    await user.type(screen.getByLabelText('Title'), 'Unrelated unsaved ticket')
+    await user.type(screen.getByLabelText('Description'), 'Preserve this draft')
+    await user.type(screen.getByPlaceholderText('Add one criterion, or paste one per line...'), 'Unfinished criterion')
+    await user.type(screen.getByPlaceholderText('Add one subtask, or paste one per line...'), 'Unfinished subtask')
+    finishApply()
     await waitFor(() => expect(getTickets).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText(/Applied 1 approved change atomically/)).toBeInTheDocument())
+    expect(screen.getByLabelText('Title')).toHaveValue('Unrelated unsaved ticket')
+    expect(screen.getByLabelText('Description')).toHaveValue('Preserve this draft')
+    expect(screen.getByPlaceholderText('Add one criterion, or paste one per line...')).toHaveValue('Unfinished criterion')
+    expect(screen.getByPlaceholderText('Add one subtask, or paste one per line...')).toHaveValue('Unfinished subtask')
+    expect(createTicket).not.toHaveBeenCalled()
+    expect(JSON.parse(window.sessionStorage.getItem('atlas-new-ticket:1:1')).form.title).toBe('Unrelated unsaved ticket')
+    await user.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
     await user.click(screen.getByRole('button', { name: 'Project Overview' }))
     expect(await screen.findByText('5 total tickets')).toBeInTheDocument()
     expect(screen.getByText('3/6')).toBeInTheDocument()
