@@ -157,11 +157,9 @@ function StructureChangeGroup({ title, changes, isCriterion }) {
       <ul>
         {changes.map((change, index) => {
           const outcome = isCriterion ? criterionOutcome(change) : subtaskOutcome(change);
-          const label = isCriterion
-            ? change.value?.text || "Untitled criterion"
-            : change.value?.title || "Untitled subtask";
+          const label = resourceLabel(change.value, isCriterion);
           return (
-            <li key={`${title}-${change.value?.id || index}`}>
+            <li key={`${title}-${index}`}>
               <span className={`activity-outcome ${outcome.toLowerCase().replaceAll(" ", "-")}`}>
                 {outcome}
               </span>
@@ -244,9 +242,9 @@ function DrawerSessionActivityValues({ item, projects }) {
 
 function AIReviewActivityValues({ item, projects }) {
   const values = item.new_value || {};
-  const ticketChanges = values.ticket_changes || [];
-  const criteria = values.acceptance_criteria || [];
-  const subtasks = values.subtasks || [];
+  const ticketChanges = asArray(values.ticket_changes).filter((change) => change && typeof change.field_name === "string");
+  const criteria = asArray(values.acceptance_criteria);
+  const subtasks = asArray(values.subtasks);
   const changeCount = ticketChanges.length + criteria.length + subtasks.length;
   const includesDescription = ticketChanges.some(
     (change) => change.field_name === "description"
@@ -301,13 +299,13 @@ function TicketCreationActivityValues({ item }) {
     <details className="activity-description-change" open={itemCount <= 3}>
       <summary>{itemCount} items created with ticket</summary>
       {criteria.map((criterion, index) => (
-        <div key={`created-criterion-${criterion.id || index}`}>
+        <div key={`created-criterion-${criterion?.id || index}`}>
           <span>Acceptance Criterion</span>
           <p>{resourceLabel(criterion, true)}</p>
         </div>
       ))}
       {subtasks.map((subtask, index) => (
-        <div key={`created-subtask-${subtask.id || index}`}>
+        <div key={`created-subtask-${subtask?.id || index}`}>
           <span>Subtask</span>
           <p>{resourceLabel(subtask, false)}</p>
         </div>
@@ -317,7 +315,8 @@ function TicketCreationActivityValues({ item }) {
 }
 
 function ProgressReviewActivityValues({ item }) {
-  const result = item.new_value || {};
+  const raw = item.new_value || {};
+  const result = Object.fromEntries(["applied", "stale", "not_selected"].map((key) => [key, asArray(raw[key]).map((value) => formatValue(null, value, [], true))]));
   return <details className="activity-description-change" open>
     <summary>{result.applied?.length || 0} progress {(result.applied?.length || 0) === 1 ? "item" : "items"} approved</summary>
     <div className="activity-change-groups">
@@ -340,16 +339,18 @@ function OriginalActivityDetails({ item }) {
 
 function ProjectReviewActivityValues({ item, projects }) {
   const changes = asArray(item.new_value?.changes);
+  const createdTickets = changes.filter((change) => change?.proposal_type === "create_ticket");
+  const large = changes.length > 3 || changes.some((change) => change?.fields?.description || Object.values(change?.fields || {}).some((value) => Array.isArray(value) && value.length > 3));
   return (
-    <details className="activity-description-change" open={changes.length > 0 && changes.length <= 2 && !changes.some((change) => change?.fields?.description || change?.created?.description || asArray(change?.created?.acceptance_criteria).length + asArray(change?.created?.subtasks).length > 3)}>
-      <summary>{changes.length ? `${changes.length} approved project review ${changes.length === 1 ? "change" : "changes"}` : "Project review details"}</summary>
+    <details className="activity-description-change" open={changes.length > 0 && !large}>
+      <summary>{changes.length ? createdTickets.length === 1 && changes.length === 1 ? "Ticket created through Project Review" : `${changes.length} approved project review ${changes.length === 1 ? "change" : "changes"}` : "Project review details"}</summary>
       <div className="activity-change-groups">
         {changes.map((change, index) => {
           const created = change?.created;
           const fields = change?.fields || {};
           return (
             <section className="activity-change-group" key={index}>
-              <h4>{change?.proposal_type === "create_ticket" ? "Ticket created through Project Review" : titleCase(change?.proposal_type || "Approved change")}</h4>
+              <h4>{change?.proposal_type === "create_ticket" ? "Created ticket" : titleCase(change?.proposal_type || "Approved change")}</h4>
               {created && <>
                 <p>{created.title || "Ticket created"}</p>
                 <p>{[created.priority && `Priority: ${titleCase(created.priority)}`, created.ticket_type && `Type: ${titleCase(created.ticket_type)}`].filter(Boolean).join(" · ")}</p>
@@ -424,6 +425,7 @@ function ActivityItem({ item, projects }) {
       {item.event_type === "ticket_created" && item.new_value?.title && (
         <>
           <p className="activity-content">{item.new_value.title}</p>
+          <p className="activity-content">{[item.new_value.status && `Status: ${titleCase(item.new_value.status)}`, item.new_value.priority && `Priority: ${titleCase(item.new_value.priority)}`, item.new_value.ticket_type && `Type: ${titleCase(item.new_value.ticket_type)}`].filter(Boolean).join(" · ")}</p>
           <TicketCreationActivityValues item={item} />
         </>
       )}
@@ -432,10 +434,11 @@ function ActivityItem({ item, projects }) {
       {isAIReview && <AIReviewActivityValues item={item} projects={projects} />}
       {isProgressReview && <ProgressReviewActivityValues item={item} />}
       {isProjectReview && <ProjectReviewActivityValues item={item} projects={projects} />}
-      {item.field_name && !hasKnownRenderer && (
+      {item.field_name && !hasKnownRenderer && (!structured || item.event_type === "ticket_field_changed") && (
         <ActivityValues item={item} projects={projects} />
       )}
-      {structured && <OriginalActivityDetails item={item} />}
+      {structured && !hasKnownRenderer && <p className="activity-content">Structured change recorded.</p>}
+      {(structured || (item.imported && item.source_type === "activity_event")) && <OriginalActivityDetails item={item} />}
       {item.note && (
         <div className="activity-note">
           <span>Update</span>
