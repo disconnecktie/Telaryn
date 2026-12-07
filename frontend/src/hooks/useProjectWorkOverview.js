@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 
 import { getProjectWorkOverview } from "../api";
 
-export default function useProjectWorkOverview(projectId) {
+export default function useProjectWorkOverview(projectId, refreshVersion) {
   const [requestState, setRequestState] = useState({
     projectId: null,
     overview: null,
@@ -38,7 +38,7 @@ export default function useProjectWorkOverview(projectId) {
     return () => {
       active = false;
     };
-  }, [projectId]);
+  }, [projectId, refreshVersion]);
 
   if (!projectId) return { overview: null, loading: false, error: "" };
   if (requestState.projectId !== projectId) {

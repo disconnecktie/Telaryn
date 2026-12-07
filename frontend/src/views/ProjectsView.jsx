@@ -30,6 +30,8 @@ function ProjectsView({
   onSelectProject,
   onCreateProject,
   onProjectImported,
+  onAuthoritativeChange,
+  workspaceRefreshVersion,
   onEditProject,
   onArchiveProject,
   onClassifyArchivedProject,
@@ -307,6 +309,7 @@ function ProjectsView({
               key={selectedProject.id}
               project={selectedProject}
               tickets={selectedProjectTickets}
+              onAuthoritativeChange={onAuthoritativeChange}
               onOpenTicket={onOpenTicket}
             />
           </div>
@@ -316,6 +319,7 @@ function ProjectsView({
           <div className="project-history-stack">
             <ProjectLifecycle key={selectedProject.id} projectId={selectedProject.id} />
             <ProjectHistory
+              refreshVersion={workspaceRefreshVersion}
               projectId={selectedProject.id}
               onHistoryReady={focusProjectDetail}
               onOpenTicketById={(ticketId) => {
@@ -331,6 +335,7 @@ function ProjectsView({
             {!isUnassignedView && <ProjectContextPanel project={selectedProject} />}
             {!isUnassignedView && (
               <ProjectWorkOverview
+                refreshVersion={workspaceRefreshVersion}
                 projectId={selectedProject.id}
                 onOpenTicketById={(ticketId) => {
                   const ticket = selectedProjectTickets.find((item) => item.id === ticketId);

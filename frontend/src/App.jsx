@@ -520,7 +520,9 @@ function App({ initialLogin = false }) {
     };
   }, [activeView, currentUser, tickets]);
 
-  async function refreshImportedProject() {
+  const [workspaceRefreshVersion, setWorkspaceRefreshVersion] = useState(0);
+
+  async function refreshAuthoritativeState() {
     // Refresh authoritative collections without reinitializing drafts or preferences.
     const [ticketData, projectData] = await Promise.all([getTickets(true), getProjects(true)]);
     const preservedProjects = projectData.filter((project) => project.archived_at);
@@ -529,7 +531,9 @@ function App({ initialLogin = false }) {
     setArchivedProjects(preservedProjects);
     setTickets(ticketData.filter((ticket) => !archivedIds.has(ticket.project_id)));
     setArchivedTickets(ticketData.filter((ticket) => archivedIds.has(ticket.project_id)));
+    setWorkspaceRefreshVersion((version) => version + 1);
     // My Work refreshes through its existing tickets dependency.
+    return ticketData;
   }
 
   async function submitLogin(email, password) {
@@ -2848,7 +2852,9 @@ function App({ initialLogin = false }) {
         currentFocusTicketId={myWork?.current_focus?.id || null}
         onSelectProject={setSelectedProjectDetailId}
         onCreateProject={openNewProject}
-        onProjectImported={refreshImportedProject}
+        onProjectImported={refreshAuthoritativeState}
+        onAuthoritativeChange={refreshAuthoritativeState}
+        workspaceRefreshVersion={workspaceRefreshVersion}
         onEditProject={openProjectEditor}
         onArchiveProject={archiveSelectedProject}
         onClassifyArchivedProject={classifySelectedArchivedProject}

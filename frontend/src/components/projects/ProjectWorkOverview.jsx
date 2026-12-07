@@ -47,8 +47,8 @@ function HistoryList({ entries, onOpenTicketById }) {
   ))}</div>;
 }
 
-export function ProjectHistory({ projectId, onHistoryReady, onOpenTicketById }) {
-  const { overview, loading, error } = useProjectWorkOverview(projectId);
+export function ProjectHistory({ projectId, refreshVersion, onHistoryReady, onOpenTicketById }) {
+  const { overview, loading, error } = useProjectWorkOverview(projectId, refreshVersion);
 
   useEffect(() => {
     if (!loading && overview) onHistoryReady?.();
@@ -67,8 +67,8 @@ export function ProjectHistory({ projectId, onHistoryReady, onOpenTicketById }) 
   );
 }
 
-export default function ProjectWorkOverview({ projectId, onOpenTicketById }) {
-  const { overview, loading, error } = useProjectWorkOverview(projectId);
+export default function ProjectWorkOverview({ projectId, refreshVersion, onOpenTicketById }) {
+  const { overview, loading, error } = useProjectWorkOverview(projectId, refreshVersion);
 
   if (loading && !overview) {
     return <p className="project-overview-state">Building current snapshot…</p>;

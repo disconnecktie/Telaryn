@@ -190,7 +190,7 @@ function EditableProposal({ proposal, value, onCancel, onSave, saving }) {
   );
 }
 
-function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
+function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeChange }) {
   const [attempts, setAttempts] = useState([]);
   const [snapshotVersion, setSnapshotVersion] = useState(null);
   const [selectedReviewId, setSelectedReviewId] = useState(null);
@@ -207,6 +207,8 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
   const [startingReview, setStartingReview] = useState(false);
   const [applicationPreview, setApplicationPreview] = useState(null);
   const [applying, setApplying] = useState(false);
+  const [pendingRefresh, setPendingRefresh] = useState(null);
+  const applyingRef = useRef(false);
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const startTimer = useRef(null);
 
@@ -416,6 +418,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
       );
       setDecisions((current) => ({ ...current, [index]: saved }));
       setNotice("Current Focus changed. Ticket status was unchanged.");
+      await refreshSavedChange(selectedReview.id);
     } catch (focusError) {
       setError(focusError.message);
     } finally {
@@ -432,6 +435,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
       );
       setDecisions((current) => ({ ...current, [index]: saved }));
       setNotice("Previous Current Focus restored.");
+      await refreshSavedChange(selectedReview.id);
     } catch (focusError) {
       setError(focusError.message);
     } finally {
@@ -450,22 +454,48 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
     }
   }
 
+  async function refreshSavedChange(reviewId) {
+    setPendingRefresh(reviewId);
+    try {
+      // Refresh the parent even when the review-decision read fails.
+      const [refreshed] = await Promise.all([
+        getProjectReviewDecisions(project.id, reviewId),
+        onAuthoritativeChange?.(),
+      ]);
+      setDecisions(Object.fromEntries(refreshed.map((item) => [item.proposal_index, item])));
+      setPendingRefresh(null);
+      setError(null);
+    } catch {
+      setError("Changes were saved, but the display could not be refreshed. Retry refresh without applying again.");
+    }
+  }
+
   async function applyApprovedChanges() {
+    if (applyingRef.current || pendingRefresh !== null) return;
+    applyingRef.current = true;
     setApplying(true);
     setError(null);
     try {
       const application = await applyProjectReview(project.id, selectedReview.id);
-      const refreshed = await getProjectReviewDecisions(project.id, selectedReview.id);
-      setDecisions(Object.fromEntries(refreshed.map((item) => [item.proposal_index, item])));
       setApplicationPreview(null);
+      // Mark the acknowledged batch applied immediately, even if reads fail.
+      setDecisions((current) => {
+        const next = { ...current };
+        for (const index of application.proposal_indexes) {
+          next[index] = { ...next[index], proposal_index: index, decision: "approved", application_id: application.id };
+        }
+        return next;
+      });
       const label = application.proposal_indexes.length === 1 ? "change" : "changes";
       setNotice(
         "Applied " + application.proposal_indexes.length + " approved " + label +
         " atomically. Ticket status and Current Focus were unchanged.",
       );
+      await refreshSavedChange(selectedReview.id);
     } catch (applyError) {
       setError(applyError.message);
     } finally {
+      applyingRef.current = false;
       setApplying(false);
     }
   }
@@ -617,6 +647,10 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
         </div>
       )}
       {notice && <p className="project-review-notice" role="status">{notice}</p>}
+      {pendingRefresh !== null && <button type="button" disabled={applying} onClick={async () => {
+        setApplying(true);
+        try { await refreshSavedChange(pendingRefresh); } finally { setApplying(false); }
+      }}>Retry refresh</button>}
       {error && <p className="project-review-error" role="alert">{error}</p>}
 
       {expanded && (
@@ -814,7 +848,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket }) {
               <button
                 type="button"
                 disabled={
-                  !isCurrent ||
+                  !isCurrent || pendingRefresh !== null || applying ||
                   !Object.values(decisions).some(
                     (decision) =>
                       decision.decision === "approved" &&
