@@ -2,6 +2,8 @@
 
 from datetime import date, datetime, timedelta, timezone
 
+from unittest.mock import patch
+
 from app.models.project import Project
 from app.models.ticket import Ticket
 from app.schemas.activity_report import ActivityReportRequest, ActivityReportResult
@@ -28,10 +30,23 @@ def test_annual_report_period_is_an_inclusive_rolling_year():
     ).period == "annual"
 
 
+def test_default_report_period_uses_utc_date_at_midnight():
+    instant = datetime(2026, 12, 7, 0, 30, tzinfo=timezone.utc)
+    with patch("app.services.activity_reports.datetime") as clock:
+        clock.now.return_value = instant
+        assert report_dates("weekly", None, None) == (
+            date(2026, 12, 1), date(2026, 12, 7),
+        )
+        clock.now.assert_called_once_with(timezone.utc)
+        assert report_dates("weekly", None, date(2026, 12, 6)) == (
+            date(2026, 11, 30), date(2026, 12, 6),
+        )
+
+
 def test_project_life_context_and_report_generation_are_workspace_scoped():
     engine, db, client, records = build_authorization_client()
     try:
-        period_end = date.today()
+        period_end = datetime.now(timezone.utc).date()
         period_start = period_end - timedelta(days=6)
         project = records["jay_project"]
         updated = client.patch(
@@ -62,7 +77,7 @@ def test_project_life_context_and_report_generation_are_workspace_scoped():
                 "period_end": period_end.isoformat(),
             },
         )
-        assert generated.status_code == 200
+        assert generated.status_code == 200, generated.text
         payload = generated.json()
         assert payload["included_project_ids"] == [project.id]
         assert payload["output_format"] == "action_result_impact"

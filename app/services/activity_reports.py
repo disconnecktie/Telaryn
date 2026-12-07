@@ -24,7 +24,7 @@ def report_dates(
     period_start: date | None,
     period_end: date | None,
 ) -> tuple[date, date]:
-    end = period_end or date.today()
+    end = period_end or datetime.now(timezone.utc).date()
     if period_start is not None:
         return period_start, end
     if period == "weekly":
