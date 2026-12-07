@@ -64,3 +64,23 @@ test("renders an intentional public fallback for unknown routes", () => {
   expect(screen.getByRole("heading", { name: "That page does not exist." })).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Return to Telaryn" })).toHaveAttribute("href", "/");
 });
+
+test.each(["Return to the journal", "← Engineering Journal"])("restores journal scroll when returning via %s", (returnLabel) => {
+  renderRoute("/devlog");
+  document.documentElement.scrollTop = 860;
+  fireEvent.click(screen.getByRole("link", { name: "Why I Built Telaryn" }));
+  expect(screen.getByRole("heading", { name: "Why I Built Telaryn" })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(0);
+  document.documentElement.scrollTop = 240;
+  fireEvent.click(screen.getByRole("link", { name: returnLabel, exact: false }));
+  expect(screen.getByRole("heading", { name: "From rough idea to working system." })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(860);
+});
+
+test("a directly opened journal chapter returns to the top of the index", () => {
+  renderRoute("/devlog/why-i-built-telaryn");
+  document.documentElement.scrollTop = 420;
+  fireEvent.click(screen.getByRole("link", { name: /Return to the journal/ }));
+  expect(screen.getByRole("heading", { name: "From rough idea to working system." })).toBeInTheDocument();
+  expect(document.documentElement.scrollTop).toBe(0);
+});
