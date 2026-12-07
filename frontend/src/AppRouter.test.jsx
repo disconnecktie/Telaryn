@@ -84,3 +84,40 @@ test("a directly opened journal chapter returns to the top of the index", () => 
   expect(screen.getByRole("heading", { name: "From rough idea to working system." })).toBeInTheDocument();
   expect(document.documentElement.scrollTop).toBe(0);
 });
+
+test.each(["/devlog", "/devlog/why-i-built-telaryn"])("offers back to top after scrolling on %s", (route) => {
+  renderRoute(route);
+  expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  document.documentElement.scrollTop = 650;
+  fireEvent.scroll(window);
+  const button = screen.getByRole("button", { name: "Back to top" });
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {
+    document.documentElement.scrollTop = 0;
+    fireEvent.scroll(window);
+  });
+  try {
+    fireEvent.click(button);
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "smooth" });
+    expect(document.getElementById("public-content")).toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Back to top" })).not.toBeInTheDocument();
+  } finally {
+    scrollTo.mockRestore();
+  }
+});
+
+test("back to top respects reduced motion", () => {
+  renderRoute("/devlog");
+  vi.stubGlobal("matchMedia", vi.fn(() => ({ matches: true })));
+  const scrollTo = vi.spyOn(window, "scrollTo").mockImplementation(() => {});
+  try {
+    document.documentElement.scrollTop = 650;
+    fireEvent.scroll(window);
+    fireEvent.click(screen.getByRole("button", { name: "Back to top" }));
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, behavior: "instant" });
+  } finally {
+    scrollTo.mockRestore();
+    vi.unstubAllGlobals();
+    document.documentElement.scrollTop = 0;
+    fireEvent.scroll(window);
+  }
+});
