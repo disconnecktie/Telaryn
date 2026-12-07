@@ -1,7 +1,7 @@
 // Verify the browser-side deadline and caller-controlled cancellation boundary.
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { getTickets, login, resolveApiUrl, reviewTicketDraft, submitFeedback } from "./api";
+import { getTickets, login, previewProjectImport, resolveApiUrl, reviewTicketDraft, submitFeedback } from "./api";
 
 
 function fetchUntilAborted() {
@@ -110,6 +110,16 @@ describe("safe API errors", () => {
     await expect(getTickets()).rejects.toThrow(
       "Telaryn could not reach the server. Confirm the backend is running",
     );
+  });
+
+  test("explains a non-JSON gateway upload rejection", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue({
+      ok: false,
+      status: 413,
+      json: vi.fn().mockRejectedValue(new SyntaxError("Not JSON")),
+    });
+    await expect(previewProjectImport(new File(["{}"], "project.json")))
+      .rejects.toMatchObject({ status: 413, message: expect.stringContaining("upload is too large") });
   });
 
   test("preserves expected server workflow messages", async () => {

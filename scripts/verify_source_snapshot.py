@@ -23,7 +23,12 @@ ALLOWED_DOCS = {
     "docs/operations-overview.md",
     "docs/source-release-checklist.md",
 }
-ALLOWED_SCRIPTS = {"scripts/verify_source_snapshot.py", "scripts/audit_release_assets.py", "scripts/audit_python_licenses.py"}
+ALLOWED_SCRIPTS = {
+    "scripts/verify_source_snapshot.py",
+    "scripts/audit_release_assets.py",
+    "scripts/audit_python_licenses.py",
+    "scripts/verify_gateway_upload.py",
+}
 ALLOWED_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/private-history-secret-audit.yml"}
 SOURCE_PREFIXES = ("app/", "frontend/", "alembic/", "tests/")
 

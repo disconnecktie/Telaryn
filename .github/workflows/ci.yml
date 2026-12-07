@@ -99,6 +99,8 @@ jobs:
         run: docker build --tag telaryn-backend:candidate .
       - name: Build frontend image
         run: docker build --file frontend/Dockerfile --tag telaryn-frontend:candidate .
+      - name: Verify real gateway upload limits and routing
+        run: python scripts/verify_gateway_upload.py
       - name: Run temporary PostgreSQL migration smoke
         run: |
           docker compose up --detach --wait postgres
