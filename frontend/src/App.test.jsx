@@ -1623,8 +1623,9 @@ describe('Telaryn application smoke tests', () => {
     expect(
       screen.getByText('2 items created with ticket').closest('details'),
     ).toHaveAttribute('open')
-    expect(screen.getByText(/Creation is grouped/)).toBeInTheDocument()
-    expect(screen.getByText(/Verify activity/)).toBeInTheDocument()
+    const creationDetails = screen.getByText('2 items created with ticket').closest('details')
+    expect(within(creationDetails).getByText(/Creation is grouped/)).toBeInTheDocument()
+    expect(within(creationDetails).getByText(/Verify activity/)).toBeInTheDocument()
   })
 
   test('collapses large ticket creation activity entries by default', async () => {
