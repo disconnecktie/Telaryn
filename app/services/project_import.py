@@ -1,4 +1,4 @@
-"""Read-only project import planning. Never reserve numbers or write records."""
+"""Plan imports and stage create-only project state inside a caller transaction."""
 from __future__ import annotations
 
 from collections import Counter
@@ -7,9 +7,11 @@ from hashlib import sha256
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.models.acceptance_criterion import AcceptanceCriterion
+from app.models.subtask import Subtask
 from app.models.project import Project
 from app.models.ticket import Ticket
-from app.schemas.project_import import ProjectSnapshot, parse_project_export
+from app.schemas.project_import import ProjectSnapshot, parse_project_export, reference_number
 
 
 def build_import_preview(db: Session, *, workspace_id: int, raw: bytes) -> dict:
@@ -60,3 +62,113 @@ def build_import_preview(db: Session, *, workspace_id: int, raw: bytes) -> dict:
         "warnings": warnings,
         "can_import": not conflicts,
     }
+
+
+class ImportConflict(ValueError):
+    """A safe conflict message that does not disclose foreign workspace data."""
+
+
+def _next_child_number(items):
+    return max((reference_number(item.reference) for item in items), default=0) + 1
+
+
+def stage_project_records(db: Session, *, workspace_id: int, snapshot: ProjectSnapshot):
+    """Stage a new project and its current ticket state in the caller's transaction.
+
+    This helper deliberately does not commit. The import orchestrator must also
+    stage historical provenance before committing. Database uniqueness remains
+    the final authority for concurrent imports and global public references.
+    """
+    source = snapshot.project
+    refs = [entry.ticket.public_reference for entry in snapshot.tickets]
+    if db.scalar(select(Project.id).where(Project.public_id == source.public_reference)) is not None:
+        raise ImportConflict("A source reference is unavailable. No records were imported.")
+    # Bound IN queries for SQLite and other databases with parameter limits.
+    for offset in range(0, len(refs), 400):
+        if db.scalar(select(Ticket.id).where(
+            Ticket.public_id.in_(refs[offset:offset + 400])
+        ).limit(1)) is not None:
+            raise ImportConflict("A source reference is unavailable. No records were imported.")
+
+    project = Project(
+        workspace_id=workspace_id,
+        public_id=source.public_reference,
+        name=source.name,
+        description=source.description,
+        purpose=source.purpose,
+        why_it_matters=source.why_it_matters,
+        target_date=source.target_date,
+        life_context=source.life_context,
+        ai_context_enabled=not source.private,
+        archived_at=source.archived_at,
+        archive_reason=source.archive_reason,
+        archive_reason_note=source.archive_reason_note,
+        created_at=source.created_at,
+        updated_at=source.updated_at,
+    )
+    db.add(project)
+    db.flush()
+    ticket_pairs = []
+    mappings = [{
+        "kind": "project",
+        "public_reference": project.public_id,
+        "source_local_reference": source.local_reference,
+        "destination_local_reference": f"PRJ-{project.workspace_project_number:03d}",
+    }]
+    # Preserve source ordering, even when the destination has allocated numbers.
+    for entry in sorted(snapshot.tickets, key=lambda item: reference_number(item.ticket.local_reference)):
+        item = entry.ticket
+        ticket = Ticket(
+            workspace_id=workspace_id,
+            project_id=project.id,
+            public_id=item.public_reference,
+            title=item.title,
+            description=item.description,
+            status=item.status,
+            priority=item.priority,
+            ticket_type=item.type,
+            ai_context_enabled=not item.private,
+            created_at=item.created_at,
+            updated_at=item.updated_at,
+            next_acceptance_criterion_number=_next_child_number(entry.acceptance_criteria),
+            next_subtask_number=_next_child_number(entry.subtasks),
+        )
+        db.add(ticket)
+        db.flush()
+        mappings.append({
+            "kind": "ticket",
+            "public_reference": ticket.public_id,
+            "source_local_reference": item.local_reference,
+            "destination_local_reference": f"TKT-{ticket.workspace_ticket_number:03d}",
+        })
+        for order, child in enumerate(entry.acceptance_criteria, start=1):
+            db.add(AcceptanceCriterion(
+                ticket_id=ticket.id,
+                reference_number=reference_number(child.reference),
+                sort_order=order,
+                text=child.text,
+                completed=child.completed,
+                deferred=child.deferred,
+                deferred_reason=child.deferred_reason,
+                created_at=child.created_at,
+                updated_at=child.updated_at,
+                completed_at=child.completed_at,
+                deferred_at=child.deferred_at,
+            ))
+        for order, child in enumerate(entry.subtasks, start=1):
+            db.add(Subtask(
+                ticket_id=ticket.id,
+                reference_number=reference_number(child.reference),
+                sort_order=order,
+                title=child.title,
+                description=child.description,
+                status=child.status,
+                deferred_reason=child.deferred_reason,
+                created_at=child.created_at,
+                updated_at=child.updated_at,
+                completed_at=child.completed_at,
+                deferred_at=child.deferred_at,
+            ))
+        ticket_pairs.append((entry, ticket))
+    db.flush()
+    return project, ticket_pairs, mappings
