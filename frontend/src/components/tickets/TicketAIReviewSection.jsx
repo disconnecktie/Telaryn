@@ -187,7 +187,7 @@ function TicketAIReviewSection({
                       onChange={() => setExcluded((old) => old.includes(index) ? old.filter((i) => i !== index) : [...old, index])} />
                       Include subtask {index + 1}</label>
                     <label>Title<textarea maxLength={200} value={subtaskEdits[index]?.title ?? subtask.title}
-                      onChange={(event) => setSubtaskEdits((old) => ({ ...old, [index]: { title: subtask.title, description: subtask.description, ...old[index], title: event.target.value } }))} /></label>
+                      onChange={(event) => setSubtaskEdits((old) => ({ ...old, [index]: { description: subtask.description, ...old[index], title: event.target.value } }))} /></label>
                     <label>Description<textarea maxLength={5000} value={subtaskEdits[index]?.description ?? subtask.description ?? ""}
                       onChange={(event) => setSubtaskEdits((old) => ({ ...old, [index]: { title: subtask.title, ...old[index], description: event.target.value } }))} /></label>
                   </div>
