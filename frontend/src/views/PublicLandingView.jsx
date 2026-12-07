@@ -1,6 +1,7 @@
 // Canonical Telaryn product story, shared by public visitors and authenticated workspace users.
 import "./PublicLandingView.css";
 import PublicHeader from "../components/PublicHeader";
+import PublicBackToTop from "../components/public/PublicBackToTop";
 import { useEffect, useState } from "react";
 import { getIntakeAvailability } from "../api";
 import AccessRequestForm from "../components/AccessRequestForm";
@@ -118,6 +119,7 @@ function PublicLandingView({ onSignIn, signedIn = false }) {
         <span>Telaryn is available to approved early-access workspace users.</span>
       </section>
       {!signedIn && <PublicFooter />}
+      {!signedIn && <PublicBackToTop />}
     </main>
   );
 }
