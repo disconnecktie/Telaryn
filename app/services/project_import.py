@@ -2,9 +2,12 @@
 from __future__ import annotations
 
 from collections import Counter
+from hmac import compare_digest, new as hmac_new
+from time import time
 from hashlib import sha256
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.models.acceptance_criterion import AcceptanceCriterion
@@ -32,9 +35,9 @@ def build_import_preview(db: Session, *, workspace_id: int, raw: bytes) -> dict:
         Project.public_id == project.public_reference,
     )) is not None:
         conflicts.append("The source project reference already exists in this workspace.")
-    if refs and db.scalar(select(Ticket.id).where(
-        Ticket.workspace_id == workspace_id, Ticket.public_id.in_(refs),
-    ).limit(1)) is not None:
+    if any(db.scalar(select(Ticket.id).where(
+        Ticket.workspace_id == workspace_id, Ticket.public_id.in_(refs[offset:offset + 400]),
+    ).limit(1)) is not None for offset in range(0, len(refs), 400)):
         conflicts.append("One or more source ticket references already exist in this workspace.")
 
     warnings = [
@@ -219,3 +222,58 @@ def stage_imported_history(db: Session, *, project: Project, snapshot: ProjectSn
             imported=True, imported_author=item.author,
         ))
     db.flush()
+
+
+PREVIEW_LIFETIME_SECONDS = 1800
+
+
+def _approval_signature(*, session_key: str, workspace_id: int, digest: str, expires: int) -> str:
+    message = f"project-import-v1:{workspace_id}:{digest}:{expires}".encode()
+    return hmac_new(session_key.encode(), message, "sha256").hexdigest()
+
+
+def make_import_approval(*, session_key: str, workspace_id: int, digest: str) -> str:
+    expires = int(time()) + PREVIEW_LIFETIME_SECONDS
+    return f"{expires}." + _approval_signature(
+        session_key=session_key, workspace_id=workspace_id, digest=digest, expires=expires
+    )
+
+
+def verify_import_approval(*, token: str, session_key: str, workspace_id: int, raw: bytes) -> bool:
+    try:
+        expires_text, signature = token.split(".", 1)
+        expires = int(expires_text)
+    except (ValueError, OverflowError):
+        return False
+    if not int(time()) <= expires <= int(time()) + PREVIEW_LIFETIME_SECONDS:
+        return False
+    expected = _approval_signature(session_key=session_key, workspace_id=workspace_id,
+                                   digest=sha256(raw).hexdigest(), expires=expires)
+    return signature.isascii() and compare_digest(signature, expected)
+
+
+def apply_project_import(db: Session, *, workspace_id: int, raw: bytes) -> dict:
+    """Revalidate and apply all supported data; never commit a partial import."""
+    try:
+        preview = build_import_preview(db, workspace_id=workspace_id, raw=raw)
+        if not preview["can_import"]:
+            raise ImportConflict("A source reference is unavailable. No records were imported.")
+        snapshot = parse_project_export(raw)
+        project, pairs, mappings = stage_project_records(db, workspace_id=workspace_id, snapshot=snapshot)
+        stage_imported_history(db, project=project, snapshot=snapshot, ticket_pairs=pairs)
+        result = {
+            "project_id": project.id,
+            "project": {**preview["project"], "local_reference": mappings[0]["destination_local_reference"]},
+            "counts": preview["counts"],
+            "ticket_statuses": preview["ticket_statuses"],
+            "reference_mappings": mappings,
+            "warnings": preview["warnings"],
+        }
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        raise ImportConflict("A source reference or record conflicts with existing data. No records were imported.") from None
+    except Exception:
+        db.rollback()
+        raise

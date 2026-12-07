@@ -32,7 +32,10 @@ from app.services.project_review_context import build_project_review_snapshot
 from app.services.project_work_overview import build_project_work_overview
 from app.services.project_export import build_project_export_snapshot, project_export_filename
 from app.schemas.project_import import ImportValidationError, MAX_IMPORT_BYTES
-from app.services.project_import import build_import_preview
+from app.services.project_import import (
+    ImportConflict, apply_project_import, build_import_preview,
+    make_import_approval, verify_import_approval,
+)
 from app.services.workspaces import (
     request_workspace,
     require_active_project,
@@ -69,11 +72,41 @@ async def preview_project_import(
         )
     except ImportValidationError as error:
         raise HTTPException(status_code=422, detail=str(error)) from None
+    if preview["can_import"]:
+        preview["approval_token"] = make_import_approval(
+            session_key=auth.session.token_hash, workspace_id=auth.workspace.id,
+            digest=preview["file_sha256"],
+        )
     return Response(
         content=json.dumps(preview, ensure_ascii=False),
         media_type="application/json",
         headers={"Cache-Control": "private, no-store"},
     )
+
+
+@router.post("/import/apply", status_code=201)
+async def import_project(
+    request: Request,
+    db: Session = Depends(get_db),
+    auth: AuthContext = Depends(require_auth_context),
+):
+    raw = await _read_import_file(request)
+    approval = request.headers.get("x-project-import-approval", "")
+    if not verify_import_approval(
+        token=approval, session_key=auth.session.token_hash,
+        workspace_id=auth.workspace.id, raw=raw,
+    ):
+        raise HTTPException(status_code=409, detail="Preview this exact file again before importing.")
+    try:
+        result = await run_in_threadpool(
+            apply_project_import, db, workspace_id=auth.workspace.id, raw=raw
+        )
+    except ImportValidationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from None
+    except ImportConflict as error:
+        raise HTTPException(status_code=409, detail=str(error)) from None
+    return Response(content=json.dumps(result, ensure_ascii=False), status_code=201,
+                    media_type="application/json", headers={"Cache-Control": "private, no-store"})
 
 
 @router.post("/", response_model=ProjectRead, status_code=201)
