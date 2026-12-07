@@ -1,4 +1,5 @@
 // Displays persisted AI proposals; this component never applies them itself.
+import { useState } from "react";
 import { SuggestionBasisBadge, SuggestionBasisLegend } from "../SuggestionBasis";
 
 const suggestionText = (item) => (typeof item === "string" ? item : item?.text || "");
@@ -14,6 +15,22 @@ function TicketAIReviewSection({
   onDiscard,
   onApply,
 }) {
+  const [excluded, setExcluded] = useState([]);
+  const [subtaskEdits, setSubtaskEdits] = useState({});
+  const [criterionEdits, setCriterionEdits] = useState({});
+  const subtaskIndices = (review?.suggested_subtasks || []).map((_, i) => i)
+    .filter((i) => options.create_subtasks && !excluded.includes(i));
+  const invalid = subtaskIndices.some((i) => !(subtaskEdits[i]?.title ?? review.suggested_subtasks[i].title).trim()) ||
+    (review?.acceptance_criteria || []).some((item, i) => selectedCriteria[i] && !(criterionEdits[i] ?? suggestionText(item)).trim());
+
+  function applySelected() {
+    onApply({
+      subtask_indices: subtaskIndices,
+      subtask_edits: Object.fromEntries(Object.entries(subtaskEdits).filter(([i]) => subtaskIndices.includes(Number(i)))),
+      criterion_edits: Object.fromEntries(Object.entries(criterionEdits).filter(([i]) => selectedCriteria[Number(i)])),
+    });
+  }
+
   const hasSuggestionBasis = [
     ...(review?.recommendations || []),
     ...(review?.acceptance_criteria || []),
@@ -132,17 +149,18 @@ function TicketAIReviewSection({
               <span className="review-label">Suggested acceptance criteria</span>
               <div className="acceptance-list">
                 {review.acceptance_criteria.map((criterion, index) => (
-                  <label className="acceptance-item" key={index}>
+                  <div className="acceptance-item" key={index}>
                     <input
                       type="checkbox"
+                      aria-label={`Include acceptance criterion ${index + 1}`}
                       checked={selectedCriteria[index] || false}
                       onChange={() => onToggleCriterion(index)}
                     />
                     <span className="suggestion-content">
                       <SuggestionBasisBadge basis={criterion?.basis} />
-                      {suggestionText(criterion)}
+                      <textarea aria-label={`Acceptance criterion ${index + 1}`} maxLength={500} value={criterionEdits[index] ?? suggestionText(criterion)} onChange={(event) => setCriterionEdits((old) => ({ ...old, [index]: event.target.value }))} />
                     </span>
-                  </label>
+                  </div>
                 ))}
               </div>
               <p className="review-note">
@@ -165,8 +183,13 @@ function TicketAIReviewSection({
                 {review.suggested_subtasks.map((subtask, index) => (
                   <div className="suggested-subtask" key={index}>
                     <SuggestionBasisBadge basis={subtask.basis} />
-                    <strong>{subtask.title}</strong>
-                    {subtask.description && <p>{subtask.description}</p>}
+                    <label><input type="checkbox" checked={subtaskIndices.includes(index)} disabled={!options.create_subtasks || applying}
+                      onChange={() => setExcluded((old) => old.includes(index) ? old.filter((i) => i !== index) : [...old, index])} />
+                      Include subtask {index + 1}</label>
+                    <label>Title<textarea maxLength={200} value={subtaskEdits[index]?.title ?? subtask.title}
+                      onChange={(event) => setSubtaskEdits((old) => ({ ...old, [index]: { description: subtask.description, ...old[index], title: event.target.value } }))} /></label>
+                    <label>Description<textarea maxLength={5000} value={subtaskEdits[index]?.description ?? subtask.description ?? ""}
+                      onChange={(event) => setSubtaskEdits((old) => ({ ...old, [index]: { title: subtask.title, ...old[index], description: event.target.value } }))} /></label>
                   </div>
                 ))}
               </div>
@@ -177,7 +200,7 @@ function TicketAIReviewSection({
             <button className="secondary-button" onClick={onDiscard}>
               Discard
             </button>
-            <button className="ai-button" onClick={onApply} disabled={applying}>
+            <button className="ai-button" onClick={applySelected} disabled={applying || invalid}>
               {applying ? "Applying..." : "Apply Suggestions"}
             </button>
           </div>

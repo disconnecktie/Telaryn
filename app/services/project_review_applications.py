@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.ai.decomposition import normalized_child_text
 from app.ai.project_review import ProjectReviewProposalType, ProjectReviewResult
 from app.models.acceptance_criterion import AcceptanceCriterion
 from app.models.project_review_application import ProjectReviewApplication
@@ -91,14 +92,28 @@ def _ticket(db, ticket_id, workspace_id, project_id):
     return ticket
 
 
-def _reject_duplicates(ticket, field, values):
-    existing = ({item.text.strip().casefold() for item in ticket.acceptance_criteria}
-                if field == "acceptance_criteria"
-                else {item.title.strip().casefold() for item in ticket.subtasks})
-    normalized = [value.strip().casefold() for value in values]
-    if len(normalized) != len(set(normalized)) or existing.intersection(normalized):
+def _subtask_title(value):
+    return value if isinstance(value, str) else value["title"]
+
+
+def _subtask_description(value):
+    return None if isinstance(value, str) else value.get("description")
+
+
+def _reject_duplicates(ticket, field, values, pending=None):
+    existing = set()
+    if ticket is not None:
+        existing = ({normalized_child_text(item.text) for item in ticket.acceptance_criteria}
+                    if field == "acceptance_criteria"
+                    else {normalized_child_text(item.title) for item in ticket.subtasks})
+    normalized = [normalized_child_text(value if field == "acceptance_criteria" else _subtask_title(value))
+                  for value in values]
+    if (not all(normalized) or len(normalized) != len(set(normalized))
+            or existing.intersection(normalized) or (pending is not None and pending.intersection(normalized))):
         label = "Acceptance Criterion" if field == "acceptance_criteria" else "Subtask"
-        raise HTTPException(status_code=409, detail=f"An approved proposal would create a duplicate {label}.")
+        raise HTTPException(status_code=409, detail=f"An approved proposal contains a blank or duplicate {label}.")
+    if pending is not None:
+        pending.update(normalized)
 
 
 def apply_approved_proposals(db: Session, *, attempt, project, workspace_id, user_id, actor_type, actor_id):
@@ -109,12 +124,17 @@ def apply_approved_proposals(db: Session, *, attempt, project, workspace_id, use
         raise HTTPException(status_code=409, detail="Resolve conflicting approved proposals before applying.")
 
     tickets = {}
+    pending_children = defaultdict(set)
     for item in items:
         if item.target_ticket_id is not None:
             tickets[item.target_ticket_id] = _ticket(db, item.target_ticket_id, workspace_id, project.id)
         if item.proposal_type in {"add_acceptance_criteria", "add_subtasks"}:
             field = "acceptance_criteria" if item.proposal_type == "add_acceptance_criteria" else "subtasks"
-            _reject_duplicates(tickets[item.target_ticket_id], field, item.candidate_changes[field])
+            _reject_duplicates(tickets[item.target_ticket_id], field, item.candidate_changes[field],
+                               pending_children[(item.target_ticket_id, field)])
+        elif item.proposal_type == "create_ticket":
+            for field in ("acceptance_criteria", "subtasks"):
+                _reject_duplicates(None, field, item.candidate_changes.get(field, []))
 
     application = ProjectReviewApplication(
         review_attempt_id=attempt.id, workspace_id=workspace_id, project_id=project.id,
@@ -139,7 +159,8 @@ def apply_approved_proposals(db: Session, *, attempt, project, workspace_id, use
             db.flush()
             criteria = [AcceptanceCriterion(ticket_id=ticket.id, text=text, sort_order=i)
                         for i, text in enumerate(changes.get("acceptance_criteria", []), 1)]
-            subtasks = [Subtask(ticket_id=ticket.id, title=title, sort_order=i)
+            subtasks = [Subtask(ticket_id=ticket.id, title=_subtask_title(title),
+                                description=_subtask_description(title), sort_order=i)
                         for i, title in enumerate(changes.get("subtasks", []), 1)]
             db.add_all([*criteria, *subtasks])
             db.flush()
@@ -179,11 +200,11 @@ def apply_approved_proposals(db: Session, *, attempt, project, workspace_id, use
                 db.add_all(added); db.flush()
                 applied["acceptance_criteria"] = [{"id": x.id, "text": x.text} for x in added]
             elif kind == "add_subtasks":
-                added = [Subtask(ticket_id=ticket.id, title=title,
-                         sort_order=len(ticket.subtasks) + i)
+                added = [Subtask(ticket_id=ticket.id, title=_subtask_title(title),
+                         description=_subtask_description(title), sort_order=len(ticket.subtasks) + i)
                          for i, title in enumerate(changes["subtasks"], 1)]
                 db.add_all(added); db.flush()
-                applied["subtasks"] = [{"id": x.id, "title": x.title} for x in added]
+                applied["subtasks"] = [{"id": x.id, "title": x.title, "description": x.description} for x in added]
             result.update(ticket_id=ticket.id, fields=applied)
             ticket_changes[ticket.id].append(result)
         resulting.append(result)

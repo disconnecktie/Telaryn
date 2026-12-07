@@ -3,6 +3,7 @@
 from sqlalchemy.orm import Session
 
 from app.ai.base import AIProvider, AIReviewResult
+from app.ai.decomposition import normalized_child_text
 from app.core.time import utc_now
 from app.ai.context import (
     AcceptanceCriterionContext,
@@ -20,6 +21,27 @@ from app.services.ticket_activity import (
     add_ticket_activity_event,
     subtask_activity_snapshot,
 )
+
+
+def _unique_additions(items, existing, label):
+    seen = {normalized_child_text(value) for value in existing}
+    result = []
+    for item in items:
+        key = normalized_child_text(label(item))
+        if key and key not in seen:
+            result.append(item)
+            seen.add(key)
+    return result
+
+
+def _deduplicate_review(result, context):
+    result.acceptance_criteria = _unique_additions(
+        result.acceptance_criteria, [item.text for item in context.acceptance_criteria], lambda item: item.text
+    )
+    result.suggested_subtasks = _unique_additions(
+        result.suggested_subtasks, [item.title for item in context.subtasks], lambda item: item.title
+    )
+    return result
 
 
 class AIReviewService:
@@ -75,16 +97,7 @@ class AIReviewService:
 
             result = self.provider.review_ticket(context)
 
-            # Avoid proposing criteria the ticket already records.
-            existing_criteria = {
-                criterion.text.strip().lower()
-                for criterion in context.acceptance_criteria
-            }
-            result.acceptance_criteria = [
-                criterion
-                for criterion in result.acceptance_criteria
-                if criterion.text.strip().lower() not in existing_criteria
-            ]
+            _deduplicate_review(result, context)
 
             review.suggested_title = result.suggested_title
             review.suggested_description = result.suggested_description
@@ -144,27 +157,7 @@ class AIReviewService:
             and revision.suggested_text.strip()
         ]
 
-        # A draft can already contain human-authored structure, so only return
-        # additions that do not duplicate it.
-        existing_subtasks = {
-            subtask.title.strip().lower() for subtask in context.subtasks
-        }
-        result.suggested_subtasks = [
-            subtask
-            for subtask in result.suggested_subtasks
-            if subtask.title.strip().lower()
-            not in existing_subtasks
-        ]
-
-        existing_criteria = {
-            criterion.text.strip().lower()
-            for criterion in context.acceptance_criteria
-        }
-        result.acceptance_criteria = [
-            criterion
-            for criterion in result.acceptance_criteria
-            if criterion.text.strip().lower() not in existing_criteria
-        ]
+        _deduplicate_review(result, context)
 
         return result
 
@@ -180,6 +173,30 @@ class AIReviewService:
         """Apply selected proposals and present the atomic acceptance as one update."""
         if review.status != AIReviewStatus.COMPLETED:
             raise ValueError("Only completed AI reviews can be accepted.")
+
+        suggestions = review.suggested_subtasks or []
+        criteria = review.acceptance_criteria or []
+        selected_subtasks = (list(range(len(suggestions))) if options.subtask_indices is None
+                             else sorted(set(options.subtask_indices))) if options.create_subtasks else []
+        selected_criteria = sorted(set(options.acceptance_criteria_indices))
+        if any(i < 0 or i >= len(suggestions) for i in selected_subtasks):
+            raise ValueError("Invalid selected subtask index.")
+        if any(i < 0 or i >= len(criteria) for i in selected_criteria):
+            raise ValueError("Invalid selected criterion index.")
+        if not set(options.subtask_edits) <= set(selected_subtasks) or not set(options.criterion_edits) <= set(selected_criteria):
+            raise ValueError("Edits must refer to selected suggestions.")
+        candidate_subtasks = [
+            options.subtask_edits[i].model_dump() if i in options.subtask_edits else suggestions[i]
+            for i in selected_subtasks
+        ]
+        candidate_criteria = [
+            options.criterion_edits.get(i, criteria[i].get("text", "") if isinstance(criteria[i], dict) else criteria[i])
+            for i in selected_criteria
+        ]
+        if any(not item["title"].strip() or len(item["title"].strip()) > 200 for item in candidate_subtasks):
+            raise ValueError("Subtask titles must contain 1 to 200 characters.")
+        if any(not value.strip() or len(value.strip()) > 500 for value in candidate_criteria):
+            raise ValueError("Acceptance criteria must contain 1 to 500 characters.")
 
         review_note = f"Accepted from Telaryn AI review #{review.id}."
         grouped_events = []
@@ -225,15 +242,15 @@ class AIReviewService:
 
         if options.create_subtasks and review.suggested_subtasks:
             existing_titles = {
-                subtask.title.strip().lower() for subtask in ticket.subtasks
+                normalized_child_text(subtask.title) for subtask in ticket.subtasks
             }
 
             next_sort_order = len(ticket.subtasks) + 1
 
-            for suggestion in review.suggested_subtasks:
+            for suggestion in candidate_subtasks:
                 title = suggestion["title"].strip()
 
-                if title.lower() in existing_titles:
+                if normalized_child_text(title) in existing_titles:
                     continue
 
                 subtask = Subtask(
@@ -257,28 +274,19 @@ class AIReviewService:
                 grouped_events.append(event)
                 added_subtasks.append(subtask_activity_snapshot(subtask))
 
-                existing_titles.add(title.lower())
+                existing_titles.add(normalized_child_text(title))
                 next_sort_order += 1
 
         if options.acceptance_criteria_indices and review.acceptance_criteria:
             existing_criteria = {
-                criterion.text.strip().lower()
+                normalized_child_text(criterion.text)
                 for criterion in ticket.acceptance_criteria
             }
             next_criterion_sort_order = len(ticket.acceptance_criteria) + 1
 
-            for index in sorted(set(options.acceptance_criteria_indices)):
-                if index < 0 or index >= len(review.acceptance_criteria):
-                    continue
-
-                suggestion = review.acceptance_criteria[index]
-                text = (
-                    suggestion.get("text", "")
-                    if isinstance(suggestion, dict)
-                    else suggestion
-                ).strip()
-
-                if not text or text.lower() in existing_criteria:
+            for candidate in candidate_criteria:
+                text = candidate.strip()
+                if normalized_child_text(text) in existing_criteria:
                     continue
 
                 criterion = AcceptanceCriterion(
@@ -301,7 +309,7 @@ class AIReviewService:
                 added_criteria.append(
                     acceptance_criterion_activity_snapshot(criterion)
                 )
-                existing_criteria.add(text.lower())
+                existing_criteria.add(normalized_child_text(text))
                 next_criterion_sort_order += 1
 
         # Retain granular immutable audit events, but group them into one readable

@@ -424,3 +424,31 @@ test("failed project apply never refreshes authoritative state or claims success
   expect(screen.queryByText("Applied", { exact: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Retry refresh" })).not.toBeInTheDocument();
 });
+
+
+test("edits structured subtask descriptions and removes unwanted children before application", async () => {
+  const user = userEvent.setup();
+  const review = structuredClone(completedReview);
+  review.result.proposals[0].proposed_changes.subtasks = [
+    { title: "Configure staging", description: "Original detail" },
+    { title: "Unwanted step", description: null },
+  ];
+  getProjectReviews.mockResolvedValue([review]);
+  render(<ProjectReviewPanel project={project} tickets={tickets} onOpenTicket={vi.fn()} />);
+  await user.click(await screen.findByRole("button", { name: "Open Full Review" }));
+  expect(screen.getByText("Original detail")).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Approve" }));
+  await user.click(await screen.findByRole("button", { name: "Edit candidate" }));
+  const description = screen.getByRole("textbox", { name: "Subtask description 1" });
+  await user.clear(description);
+  await user.type(description, "Verify staging configuration");
+  await user.click(screen.getByRole("button", { name: "Remove subtask 2" }));
+  await user.click(screen.getByRole("button", { name: "Save candidate" }));
+  expect(saveProjectReviewDecision).toHaveBeenLastCalledWith(1, 9, 0, expect.objectContaining({
+    decision: "approved",
+    edited_changes: expect.objectContaining({
+      subtasks: [{ title: "Configure staging", description: "Verify staging configuration" }],
+    }),
+  }));
+  expect(applyProjectReview).not.toHaveBeenCalled();
+});

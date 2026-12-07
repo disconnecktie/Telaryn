@@ -142,6 +142,25 @@ class ProjectReviewApplicationTests(unittest.TestCase):
             f"Independent ticket {index}" for index in range(5)})
         self.assertFalse(preview_application(self.db, attempt=self.attempt).can_apply)
 
+    def test_structured_creation_preserves_descriptions_and_legacy_titles(self):
+        template = self.attempt.result["proposals"][0]
+        self.attempt.result = {**self.attempt.result, "proposals": [{
+            **template, "proposal_type": "create_ticket",
+            "target_project_id": self.project.id, "target_ticket_id": None,
+            "proposed_changes": {**EMPTY, "title": "Complex deliverable",
+                "acceptance_criteria": ["Observable result"],
+                "subtasks": [{"title": f"Step {i}", "description": f"Detail {i}"} for i in range(7)] + ["Legacy step"]},
+        }]}
+        self.db.commit()
+        apply_approved_proposals(self.db, attempt=self.attempt, project=self.project,
+            workspace_id=self.workspace.id, user_id=self.workspace.created_by_user_id,
+            actor_type="user", actor_id=str(self.workspace.created_by_user_id))
+        created = self.db.scalar(select(Ticket).where(Ticket.title == "Complex deliverable"))
+        self.assertEqual(len(created.subtasks), 8)
+        self.assertEqual(created.subtasks[6].description, "Detail 6")
+        self.assertIsNone(created.subtasks[7].description)
+        self.assertEqual(len(created.acceptance_criteria), 1)
+
     def test_conflicts_still_block_edits_to_same_existing_entity(self):
         def item(index, kind, ticket_id, changes):
             return SimpleNamespace(proposal_index=index, proposal_type=kind,

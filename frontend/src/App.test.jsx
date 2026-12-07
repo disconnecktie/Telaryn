@@ -1993,8 +1993,9 @@ describe('Telaryn application smoke tests', () => {
     expect(screen.getAllByText('supported').length).toBeGreaterThan(0)
     expect(screen.getAllByText('recommended').length).toBeGreaterThan(0)
 
+    expect(screen.getByRole('textbox', { name: 'Acceptance criterion 2' })).toHaveValue('Do not apply this criterion.')
     await user.click(
-      screen.getByRole('checkbox', { name: 'Do not apply this criterion.' }),
+      screen.getByRole('checkbox', { name: 'Include acceptance criterion 2' }),
     )
     await user.click(
       screen.getByRole('checkbox', { name: 'Create suggested subtasks' }),
@@ -2010,6 +2011,9 @@ describe('Telaryn application smoke tests', () => {
         apply_ticket_type: true,
         create_subtasks: false,
         acceptance_criteria_indices: [0],
+        subtask_indices: [],
+        subtask_edits: {},
+        criterion_edits: {},
       })
     })
     expect(

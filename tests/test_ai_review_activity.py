@@ -151,3 +151,25 @@ def test_accepting_multiple_ai_suggestions_creates_one_timeline_item():
 
     engine.dispose()
 
+
+
+def test_selective_edited_children_preserve_original_review():
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        ticket = create_ticket(TicketCreate(title="Selective review"), db)
+        review = AIReview(ticket_id=ticket.id, status=AIReviewStatus.COMPLETED,
+            provider="test", model="test", acceptance_criteria=["Original outcome", "Rejected outcome"],
+            suggested_subtasks=[{"title": "Original step", "description": "Original detail"},
+                                {"title": "Rejected step", "description": None}])
+        db.add(review)
+        db.commit()
+        AIReviewService(_UnusedProvider()).accept_review(review, ticket, AIReviewAccept(
+            subtask_indices=[0], subtask_edits={0: {"title": "Edited step", "description": "Edited detail"}},
+            acceptance_criteria_indices=[0], criterion_edits={0: "Edited outcome"},
+        ), db)
+        assert [(s.title, s.description) for s in ticket.subtasks] == [("Edited step", "Edited detail")]
+        assert [c.text for c in ticket.acceptance_criteria] == ["Edited outcome"]
+        assert review.suggested_subtasks[0]["title"] == "Original step"
+        assert review.acceptance_criteria[0] == "Original outcome"
+    engine.dispose()

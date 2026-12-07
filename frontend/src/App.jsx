@@ -2251,7 +2251,7 @@ function App({ initialLogin = false }) {
     );
   }
 
-  async function applyAIReview() {
+  async function applyAIReview(childOptions = {}) {
     if (
       !selectedTicket ||
       !aiReview ||
@@ -2270,6 +2270,7 @@ function App({ initialLogin = false }) {
         aiReview.id,
         {
           ...reviewOptions,
+          ...childOptions,
           acceptance_criteria_indices: selectedReviewCriteria
             .map((selected, index) => (selected ? index : null))
             .filter((index) => index !== null),
@@ -3077,6 +3078,7 @@ function App({ initialLogin = false }) {
             onToggleDeferred={toggleSubtaskDeferred}
           />
           <TicketAIReviewSection
+            key={aiReview?.id || "no-review"}
             review={aiReview}
             error={aiReviewError}
             options={reviewOptions}
