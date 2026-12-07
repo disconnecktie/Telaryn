@@ -375,7 +375,7 @@ class OpenAIProvider(AIProvider):
             return ProjectReviewResult.model_validate_json(response.output_text)
         except ValidationError as error:
             raise AIProviderInvalidResponseError(
-                "The AI provider returned an invalid structured Project Review."
+                "The AI provider returned an invalid structured Project Review (including the 20-item child-category limit)."
             ) from error
 
     def review_ticket_progress(self, context: ProgressReviewContext) -> ProgressReviewResult:

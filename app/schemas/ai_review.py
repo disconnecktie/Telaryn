@@ -100,6 +100,11 @@ class AIReviewRead(BaseModel):
     acceptance_criteria: list[AISuggestedCriterionRead | str] | None
     recommendations: list[AIRecommendationRead] | None
 
+class AIReviewSubtaskEdit(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    description: str | None = Field(default=None, max_length=5000)
+
+
 class AIReviewAccept(BaseModel):
     apply_title: bool = True
     apply_description: bool = True
@@ -107,3 +112,6 @@ class AIReviewAccept(BaseModel):
     apply_ticket_type: bool = True
     create_subtasks: bool = True
     acceptance_criteria_indices: list[int] = Field(default_factory=list)
+    subtask_indices: list[int] | None = None
+    subtask_edits: dict[int, AIReviewSubtaskEdit] = Field(default_factory=dict)
+    criterion_edits: dict[int, str] = Field(default_factory=dict)

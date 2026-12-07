@@ -40,7 +40,7 @@ class _FakeResponses:
             "missing_information": [],
             "recommendations": [],
             "acceptance_criteria": additions,
-            "suggested_subtasks": [],
+            "suggested_subtasks": [{"title": f"Step {i}", "description": "Implementation detail", "basis": "inferred"} for i in range(8)],
             "subtask_revisions": [],
             "acceptance_criteria_revisions": revisions,
         }))
@@ -83,6 +83,10 @@ def test_openai_review_is_schema_constrained_concise_and_bounded(monkeypatch):
     assert len(result.acceptance_criteria) == 6
     assert result.acceptance_criteria[0].basis.value == "inferred"
     assert len(result.acceptance_criteria_revisions) == 6
+    assert len(result.suggested_subtasks) == 8
+    assert result.suggested_subtasks[7].description == "Implementation detail"
+    assert "zero subtasks" in options["instructions"]
+    assert "zero subtasks" in openai_provider.PROJECT_REVIEW_INSTRUCTIONS
 
 
 class _FakeWorkIntakeResponses:
