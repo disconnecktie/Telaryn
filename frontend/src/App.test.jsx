@@ -6,6 +6,8 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import App from './App'
 import {
   acceptAIReview,
+  applyProjectReview,
+  getProjectReviewApplicationPreview,
   createAcceptanceCriterion,
   createAIReview,
   createProject,
@@ -591,6 +593,61 @@ describe('Telaryn application smoke tests', () => {
     expect(
       screen.getByRole('button', { name: 'Close Full Review' }),
     ).toBeInTheDocument()
+  })
+
+  test('refreshes project tickets, progress and Current Focus after approved Project Review while preserving an unrelated new ticket draft', async () => {
+    const changes = { title: 'New puzzle engine', description: 'Synthetic work', priority: 'high', ticket_type: 'development', acceptance_criteria: ['Puzzle is valid'], subtasks: ['Build engine'] }
+    const approved = { proposal_index: 0, decision: 'approved', application_id: null }
+    getProjectReviews.mockResolvedValue([{
+      id: 9, project_id: 1, snapshot_version: 'snapshot-current', status: 'completed',
+      created_at: '2026-08-28T08:00:00Z', completed_at: '2026-08-28T08:01:00Z',
+      result: { outcome: 'changes_proposed', summary: 'Add puzzle work', findings: [], risks: [], planning_guidance: [], recommended_focus: null,
+        proposals: [{ proposal_type: 'create_ticket', summary: 'Create puzzle work', basis: 'recommended', significance: 'important', evidence: [], target_project_id: 1, target_ticket_id: null, proposed_changes: changes }] },
+    }])
+    getProjectReviewDecisions.mockResolvedValue([approved])
+    getProjectReviewApplicationPreview.mockResolvedValue({ review_id: 9, can_apply: true, conflicts: [], items: [{ proposal_index: 0, proposal_type: 'create_ticket', summary: 'Create puzzle work', candidate_changes: changes }] })
+    const user = await renderAtlas()
+    await user.click(screen.getByRole('button', { name: 'Projects' }))
+    await user.click(screen.getByRole('button', { name: /Telaryn Development/ }))
+    expect(await screen.findByText('3/5')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Telaryn AI Review' }))
+    await user.click(await screen.findByRole('button', { name: 'Open Full Review' }))
+    await user.click(await screen.findByRole('button', { name: 'Review Approved Changes' }))
+    const work = await getMyWork()
+    let finishApply
+    const pendingApply = new Promise(resolve => { finishApply = resolve })
+    applyProjectReview.mockImplementationOnce(async () => {
+      await pendingApply
+      getTickets.mockResolvedValue([...tickets, { ...tickets[0], id: 99, workspace_ticket_number: 99, title: 'New puzzle engine', status: 'ready' }])
+      getProjectReviewDecisions.mockResolvedValue([{ ...approved, application_id: 3 }])
+      getProjectWorkOverview.mockResolvedValue({ tickets: { total: 5, active: 3, blocked: 1, in_progress: 1, review: 0, done: 1 }, acceptance_criteria: { total: 6, completed: 3, deferred: 1 }, subtasks: { total: 7, completed: 4, deferred: 2 }, attention: [] })
+      getMyWork.mockResolvedValue({ ...work, current_focus: { ...work.current_focus, title: 'Refreshed focus title' } })
+      return { id: 3, proposal_indexes: [0] }
+    })
+    await user.click(await screen.findByRole('button', { name: 'Apply 1 Approved Change' }))
+    await user.click(screen.getByRole('button', { name: '+ New Ticket' }))
+    await user.type(screen.getByLabelText('Title'), 'Unrelated unsaved ticket')
+    await user.type(screen.getByLabelText('Description'), 'Preserve this draft')
+    await user.type(screen.getByPlaceholderText('Add one criterion, or paste one per line...'), 'Unfinished criterion')
+    await user.type(screen.getByPlaceholderText('Add one subtask, or paste one per line...'), 'Unfinished subtask')
+    finishApply()
+    await waitFor(() => expect(getTickets).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.getByText(/Applied 1 approved change atomically/)).toBeInTheDocument())
+    expect(screen.getByLabelText('Title')).toHaveValue('Unrelated unsaved ticket')
+    expect(screen.getByLabelText('Description')).toHaveValue('Preserve this draft')
+    expect(screen.getByPlaceholderText('Add one criterion, or paste one per line...')).toHaveValue('Unfinished criterion')
+    expect(screen.getByPlaceholderText('Add one subtask, or paste one per line...')).toHaveValue('Unfinished subtask')
+    expect(createTicket).not.toHaveBeenCalled()
+    expect(JSON.parse(window.sessionStorage.getItem('atlas-new-ticket:1:1')).form.title).toBe('Unrelated unsaved ticket')
+    await user.click(screen.getByRole('button', { name: 'Cancel', exact: true }))
+    await user.click(screen.getByRole('button', { name: 'Project Overview' }))
+    expect(await screen.findByText('5 total tickets')).toBeInTheDocument()
+    expect(screen.getByText('3/6')).toBeInTheDocument()
+    expect(screen.getByText('4/7')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'New puzzle engine', level: 3 })).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'My Work' }))
+    expect(await screen.findByRole('heading', { name: 'Refreshed focus title' })).toBeInTheDocument()
+    expect(applyProjectReview).toHaveBeenCalledTimes(1)
   })
 
   test('shows a read-only project work overview and opens attention tickets', async () => {
@@ -1931,6 +1988,7 @@ describe('Telaryn application smoke tests', () => {
     await user.click(
       screen.getByRole('checkbox', { name: 'Create suggested subtasks' }),
     )
+    getTickets.mockResolvedValue(tickets.map(ticket => ticket.id === 22 ? { ...ticket, title: review.suggested_title } : ticket))
     await user.click(screen.getByRole('button', { name: 'Apply Suggestions' }))
 
     await waitFor(() => {
@@ -1946,6 +2004,10 @@ describe('Telaryn application smoke tests', () => {
     expect(
       screen.queryByRole('heading', { name: 'Suggested improvements' }),
     ).not.toBeInTheDocument()
+    await waitFor(() => expect(getTickets).toHaveBeenCalledTimes(2))
+    expect(getTickets).toHaveBeenLastCalledWith(true)
+    expect(getSubtasks).toHaveBeenCalledTimes(2)
+    expect(getAcceptanceCriteria).toHaveBeenCalledTimes(2)
   })
 
   test('creates a ticket with manual criteria and subtasks without AI review', async () => {

@@ -520,16 +520,53 @@ function App({ initialLogin = false }) {
     };
   }, [activeView, currentUser, tickets]);
 
-  async function refreshImportedProject() {
+  const [workspaceRefreshVersion, setWorkspaceRefreshVersion] = useState(0);
+  const [savedRefreshPending, setSavedRefreshPending] = useState(false);
+  const [savedRefreshing, setSavedRefreshing] = useState(false);
+  const workspaceRefreshRequest = useRef(0);
+
+  async function refreshAuthoritativeState() {
     // Refresh authoritative collections without reinitializing drafts or preferences.
-    const [ticketData, projectData] = await Promise.all([getTickets(true), getProjects(true)]);
+    const requestId = ++workspaceRefreshRequest.current;
+    const drawerVersion = drawerRequestVersion.current;
+    const ticketId = selectedTicket?.id;
+    const [ticketData, projectData, details] = await Promise.all([
+      getTickets(true), getProjects(true),
+      ticketId ? Promise.all([getSubtasks(ticketId), getAcceptanceCriteria(ticketId)]) : null,
+    ]);
+    if (requestId !== workspaceRefreshRequest.current) return ticketData;
     const preservedProjects = projectData.filter((project) => project.archived_at);
     const archivedIds = new Set(preservedProjects.map((project) => project.id));
     setProjects(projectData.filter((project) => !project.archived_at));
     setArchivedProjects(preservedProjects);
     setTickets(ticketData.filter((ticket) => !archivedIds.has(ticket.project_id)));
     setArchivedTickets(ticketData.filter((ticket) => archivedIds.has(ticket.project_id)));
+    setWorkspaceRefreshVersion((version) => version + 1);
+    if (ticketId && drawerVersion === drawerRequestVersion.current) {
+      const refreshed = ticketData.find((ticket) => ticket.id === ticketId);
+      if (refreshed) {
+        setSelectedTicket(refreshed);
+        setSubtasks(details[0]);
+        setAcceptanceCriteria(details[1]);
+        if (await refreshTicketActivity(ticketId) === null) {
+          throw new Error("Unable to refresh ticket activity.");
+        }
+      }
+    }
     // My Work refreshes through its existing tickets dependency.
+    return ticketData;
+  }
+
+  async function refreshAfterSavedReview() {
+    setSavedRefreshing(true);
+    try {
+      await refreshAuthoritativeState();
+      setSavedRefreshPending(false);
+    } catch {
+      setSavedRefreshPending(true);
+    } finally {
+      setSavedRefreshing(false);
+    }
   }
 
   async function submitLogin(email, password) {
@@ -559,6 +596,8 @@ function App({ initialLogin = false }) {
       setCreatingTicket(false);
       closeTicket();
       setRecoveryNotice(null);
+      workspaceRefreshRequest.current += 1;
+      setSavedRefreshPending(false);
       setCurrentUser(null);
       setShowLogin(false);
       setTickets([]);
@@ -1862,6 +1901,7 @@ function App({ initialLogin = false }) {
         created,
         ...current,
       ]);
+      setWorkspaceRefreshVersion((version) => version + 1);
 
       if (pendingGuidedProjectTickets.length) {
         const [nextTicket, ...remainingTickets] = pendingGuidedProjectTickets;
@@ -2039,11 +2079,6 @@ function App({ initialLogin = false }) {
         progressReview.id,
         selectedProgressSuggestions,
       );
-      const [criteria, taskItems] = await Promise.all([
-        getAcceptanceCriteria(selectedTicket.id), getSubtasks(selectedTicket.id),
-      ]);
-      setAcceptanceCriteria(criteria); setSubtasks(taskItems);
-      await refreshTicketActivity(selectedTicket.id);
       const appliedCount = result.applied_progress?.applied?.length || 0;
       const staleCount = result.applied_progress?.stale?.length || 0;
       if (appliedCount === 0) {
@@ -2054,17 +2089,14 @@ function App({ initialLogin = false }) {
             ? "The selected work changed after Telaryn reviewed it, so nothing was marked complete. Review the current Ticket and try again."
             : "No progress items were applied.",
         );
+        await refreshAfterSavedReview();
         return;
       }
-      setTickets((current) => current.map((ticket) =>
-        ticket.id === selectedTicket.id
-          ? { ...ticket, updated_at: new Date().toISOString() }
-          : ticket
-      ));
       setRecoveryNotice(
         `${appliedCount} ${appliedCount === 1 ? "item was" : "items were"} marked complete by your approved Telaryn review.${staleCount ? ` ${staleCount} changed item was skipped.` : ""}`,
       );
       setProgressReviewPrompt(null); setProgressReview(null); setSelectedProgressSuggestions([]);
+      await refreshAfterSavedReview();
     } catch (error) { setProgressReviewError(error.message); }
     finally { setProgressReviewApplying(false); }
   }
@@ -2244,24 +2276,8 @@ function App({ initialLogin = false }) {
         }
       );
 
-      const [updatedTickets, updatedSubtasks, updatedCriteria] =
-        await Promise.all([
-          getTickets(),
-          getSubtasks(selectedTicket.id),
-          getAcceptanceCriteria(selectedTicket.id),
-        ]);
-
-      setTickets(updatedTickets);
-      setSubtasks(updatedSubtasks);
-      setAcceptanceCriteria(updatedCriteria);
-      await refreshTicketActivity(selectedTicket.id);
-
-      const refreshedTicket = updatedTickets.find(
-        (ticket) => ticket.id === selectedTicket.id
-      );
-
-      setSelectedTicket(refreshedTicket);
       setAIReview(null);
+      await refreshAfterSavedReview();
     } catch (err) {
       setAIReviewError(err.message);
     } finally {
@@ -2789,6 +2805,12 @@ function App({ initialLogin = false }) {
         </nav>
       )}
 
+    {savedRefreshPending && (
+      <div className="drawer-recovery-notice" role="status">
+        <p>Changes were saved, but the display could not be refreshed. Retry refresh without applying again.</p>
+        <button type="button" disabled={savedRefreshing} onClick={refreshAfterSavedReview}>Retry saved changes refresh</button>
+      </div>
+    )}
     {activeView === "work" && (
       <MyWorkView
         work={myWork}
@@ -2848,7 +2870,9 @@ function App({ initialLogin = false }) {
         currentFocusTicketId={myWork?.current_focus?.id || null}
         onSelectProject={setSelectedProjectDetailId}
         onCreateProject={openNewProject}
-        onProjectImported={refreshImportedProject}
+        onProjectImported={refreshAuthoritativeState}
+        onAuthoritativeChange={refreshAuthoritativeState}
+        workspaceRefreshVersion={workspaceRefreshVersion}
         onEditProject={openProjectEditor}
         onArchiveProject={archiveSelectedProject}
         onClassifyArchivedProject={classifySelectedArchivedProject}
