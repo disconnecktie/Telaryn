@@ -1,3 +1,12 @@
+# Build the independent public Cryptoquote source at a reviewed commit.
+FROM node:22-alpine AS cryptoquote
+RUN apk add --no-cache git
+WORKDIR /cryptoquote
+RUN git init && git fetch --depth=1 https://github.com/disconnecktie/Cryptoquote.git 9febbe4f3d52225f8d02e44c1b573d4580a55f4f \
+    && git checkout --detach FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "9febbe4f3d52225f8d02e44c1b573d4580a55f4f"
+RUN npm ci && npm run typecheck && npm test && npm run build
+
 # Build Telaryn once, then serve its static assets through an unprivileged gateway.
 FROM node:22-alpine AS build
 
@@ -22,6 +31,8 @@ ENV ATLAS_BACKEND_ORIGIN=http://backend:8000 \
 
 COPY frontend/nginx.conf /etc/nginx/templates/default.conf.template
 COPY --from=build /frontend/dist /usr/share/nginx/html
+
+COPY --from=cryptoquote /cryptoquote/dist /usr/share/nginx/html/cryptoquote
 
 EXPOSE 8080
 
