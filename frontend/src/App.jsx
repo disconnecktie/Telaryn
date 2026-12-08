@@ -2716,6 +2716,7 @@ function App({ initialLogin = false }) {
           >
             About Telaryn
           </button>
+          <a className="nav-item cryptoquote-nav" href="/cryptoquote/" target="_blank" rel="noopener noreferrer">Daily Cryptoquote <span aria-label="opens in a new tab">↗</span></a>
           </nav>
         </div>
 
