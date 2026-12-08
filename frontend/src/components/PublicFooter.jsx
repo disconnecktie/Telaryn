@@ -34,6 +34,7 @@ export default function PublicFooter() {
           <PublicInternalLink to="/about-jay">About Jay</PublicInternalLink>
           <PublicInternalLink to="/devlog">Engineering Journal</PublicInternalLink>
           <PublicInternalLink to="/getting-started">Getting Started</PublicInternalLink>
+          <a href="/cryptoquote/">Daily Cryptoquote</a>
           <PublicInternalLink to="/privacy">Privacy</PublicInternalLink>
           <PublicInternalLink to="/terms">Terms</PublicInternalLink>
         </nav>
