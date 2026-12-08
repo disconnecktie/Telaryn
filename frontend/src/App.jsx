@@ -2801,6 +2801,7 @@ function App({ initialLogin = false }) {
                 event.currentTarget.closest("details").open = false;
                 setActiveView("about");
               }}>About Telaryn</button>
+              <a href="/cryptoquote/" target="_blank" rel="noopener noreferrer" onClick={(event) => { event.currentTarget.closest("details").open = false; }}>Daily Cryptoquote <span aria-label="opens in a new tab">↗</span></a>
               <button type="button" onClick={endSession}>Sign Out</button>
             </div>
           </details>
