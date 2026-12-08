@@ -2,9 +2,9 @@
 FROM node:22-alpine AS cryptoquote
 RUN apk add --no-cache git
 WORKDIR /cryptoquote
-RUN git init && git fetch --depth=1 https://github.com/disconnecktie/Cryptoquote.git 843ed4bcbe363664a27a66378fb5f6fdfb8b9701 \
+RUN git init && git fetch --depth=1 https://github.com/disconnecktie/Cryptoquote.git a7bb438655d4f6846d7dd2d62a939be5c808b769 \
     && git checkout --detach FETCH_HEAD \
-    && test "$(git rev-parse HEAD)" = "843ed4bcbe363664a27a66378fb5f6fdfb8b9701"
+    && test "$(git rev-parse HEAD)" = "a7bb438655d4f6846d7dd2d62a939be5c808b769"
 RUN npm ci && npm run typecheck && npm test && npm run build
 
 # Build Telaryn once, then serve its static assets through an unprivileged gateway.
