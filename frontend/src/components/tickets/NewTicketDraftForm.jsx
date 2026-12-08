@@ -35,14 +35,15 @@ function NewTicketDraftForm({
         <input
           autoFocus
           placeholder="Give this work a short title"
-          aria-invalid={form.title.trim().length > 200}
+          aria-invalid={[...form.title.trim()].length > 200}
+          aria-describedby="new-ticket-title-length"
           value={form.title}
           onChange={(event) =>
             onFormChange({ ...form, title: event.target.value })
           }
         />
-        <small>{form.title.trim().length}/200 characters{form.title.trim().length > 200 ? " — shorten the title before saving." : ""}</small>
       </label>
+      <small id="new-ticket-title-length">{[...form.title.trim()].length}/200 characters{[...form.title.trim()].length > 200 ? " — shorten the title before saving." : ""}</small>
 
       <label className="edit-field">
         <span>Description</span>
