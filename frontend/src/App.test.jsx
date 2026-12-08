@@ -2029,6 +2029,47 @@ describe('Telaryn application smoke tests', () => {
     expect(getAcceptanceCriteria).toHaveBeenCalledTimes(2)
   })
 
+  test('preserves pasted title-description pairs and rejects an overlong ticket title without losing the draft', async () => {
+    const user = await renderAtlas()
+    createTicket.mockResolvedValue({ ...tickets[0], id: 25, title: 'Hint engine' })
+    await user.click(screen.getByRole('button', { name: '+ New Ticket' }))
+    const title = screen.getByLabelText('Title')
+    await user.type(title, 'x'.repeat(201))
+    const input = screen.getByPlaceholderText('Add one subtask, or paste one per line...')
+    fireEvent.change(input, { target: { value: '**Define strategy**\n\nDescribe the strategy.\n\n**Implement engine**\n\nBuild the engine.' } })
+    await user.click(screen.getByRole('button', { name: 'Add 2 Subtasks' }))
+    expect(screen.getByText('Describe the strategy.')).toBeInTheDocument()
+    expect(screen.getByText('Build the engine.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Create Ticket' }))
+    expect(createTicket).not.toHaveBeenCalled()
+    expect(screen.getByText('Ticket title must be 200 characters or fewer.')).toBeInTheDocument()
+    expect(title).toHaveValue('x'.repeat(201))
+    await user.clear(title)
+    await user.type(title, 'Hint engine')
+    await user.click(screen.getByRole('button', { name: 'Create Ticket' }))
+    await waitFor(() => expect(createTicket).toHaveBeenCalledWith(expect.objectContaining({
+      title: 'Hint engine',
+      subtasks: [
+        { title: 'Define strategy', description: 'Describe the strategy.', sort_order: 1 },
+        { title: 'Implement engine', description: 'Build the engine.', sort_order: 2 },
+      ],
+    })))
+  })
+
+  test('stages structured subtask paste in an existing ticket drawer', async () => {
+    getSubtasks.mockResolvedValue([])
+    const user = await renderAtlas()
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    await user.click(screen.getByRole('button', { name: 'Edit Ticket' }))
+    const section = screen.getByText('Subtasks').closest('section')
+    await user.click(within(section).getByRole('button', { name: '+ Add Subtask' }))
+    fireEvent.change(within(section).getByLabelText('Subtask 1 title'), { target: { value: '**First task**\n\nFirst description.\n\n**Second task**\n\nSecond description.' } })
+    await user.click(within(section).getByRole('button', { name: 'Add 2 Subtasks' }))
+    expect(within(section).getByText('First description.')).toBeInTheDocument()
+    expect(within(section).getByText('Second description.')).toBeInTheDocument()
+    expect(saveDrawerSession).not.toHaveBeenCalled()
+  })
+
   test('creates a ticket with manual criteria and subtasks without AI review', async () => {
     const user = await renderAtlas()
     const createdTicket = {
