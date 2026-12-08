@@ -681,7 +681,8 @@ html[data-theme="kruszynko"] .eyebrow {
   }
   .mobile-more-identity { display: grid; gap: 2px; padding: 8px; color: #fff; overflow-wrap: anywhere; font-weight: 800; }
   .mobile-more-identity small { color: #aebfd2; font-size: 11px; font-weight: 600; }
-  .mobile-execution-nav .mobile-more-menu > button {
+  .mobile-execution-nav .mobile-more-menu > button,
+  .mobile-execution-nav .mobile-more-menu > a {
     min-height: 44px;
     display: block;
     text-align: left;
@@ -690,6 +691,7 @@ html[data-theme="kruszynko"] .eyebrow {
     border-color: transparent;
   }
   .mobile-execution-nav .mobile-more-menu > button.active { background: #243c58; color: #fff; }
+  .mobile-more-menu > a:focus-visible,
   .mobile-more-menu > button:focus-visible,
 .mobile-more > summary:focus-visible { outline: 2px solid #9ac7ff; outline-offset: 2px; }
 }
@@ -806,7 +808,8 @@ html[data-theme] .mobile-more > summary.active {
   html[data-theme] .mobile-execution-nav > button,
 html[data-theme] .mobile-more > summary,
 html[data-theme] .mobile-more-menu > span,
-html[data-theme] .mobile-execution-nav .mobile-more-menu > button {
+html[data-theme] .mobile-execution-nav .mobile-more-menu > button,
+  .mobile-execution-nav .mobile-more-menu > a {
     color: var(--mobile-text);
   }
   html[data-theme] .mobile-more[open] > summary { background: var(--mobile-inset); }
@@ -844,3 +847,6 @@ html[data-theme] .mobile-more > summary {
 
 .cryptoquote-nav { display:block; text-decoration:none; font:inherit; }
 .cryptoquote-nav:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
+
+/* Public puzzle opens independently of the authenticated workspace. */
+.mobile-execution-nav .mobile-more-menu > a { text-decoration: none; display: block; box-sizing: border-box; }
