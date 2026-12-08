@@ -39,8 +39,7 @@ export function parseSubtaskList(value) {
       ?? trimmed.match(/^Title:\s*(.+)$/i)?.[1]
       ?? null;
   };
-  // Spreadsheet title/description rows use tabs, unlike criterion lists.
-  let items = [];
+    let items = [];
   if (lines.some((line) => heading(line) !== null)) {
     let current = null;
     let description = [];
