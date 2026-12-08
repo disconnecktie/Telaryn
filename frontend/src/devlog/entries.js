@@ -372,6 +372,73 @@ export const devlogEntries = [
         "text": "A useful product does not need every possible feature. It needs a reliable path from intent to delivery, followed by the discipline to learn from actual use."
       }
     ]
+  },
+  {
+    "slug": "when-assistance-has-to-earn-its-place",
+    "title": "When Assistance Has to Earn Its Place",
+    "date": "2026-12-08",
+    "chapter": "Practice · Feedback into refinement",
+    "summary": "Building a contextual puzzle coach exposed friction in Telaryn itself and demonstrated why useful assistance must respond to what a person has already accomplished.",
+    "tags": [
+      "Dogfooding",
+      "Cryptoquote",
+      "Contextual assistance",
+      "UX"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "The next Cryptoquote improvement began with a modest goal: make Easy mode more approachable without turning the puzzle into an exercise in revealing answers. A contextual coach would give the player a reason to try another deduction, not fill in the missing letter."
+      },
+      {
+        "type": "heading",
+        "text": "The work management tool was part of the experiment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Recording the new feature in Telaryn exposed an unexpected ticket creation failure. Production diagnostics identified a database string-length error, and source review exposed a gap in title validation. The precise offending database field was not established. The correction aligned ticket title validation with the existing database limit and provided visible feedback before submission."
+      },
+      {
+        "type": "paragraph",
+        "text": "The same workflow revealed a recurring source of friction: entering structured subtasks required separating each title from its description. Bulk entry was extended to recognize title-description pairs and preview the resulting subtasks before creation. An initial frontend regression exposed an accessible-label change caused by the new character counter; the correction preserved the original label while associating the counter separately."
+      },
+      {
+        "type": "paragraph",
+        "text": "After the Telaryn correction was deployed, the next real ticket became its production smoke test. The exported ticket confirmed that all twelve original acceptance criteria and seven subtasks were retained, with descriptions and system-assigned references. A frustrating interruption had produced an improvement that would benefit subsequent work, not just this one ticket."
+      },
+      {
+        "type": "heading",
+        "text": "A clue should help the player think"
+      },
+      {
+        "type": "paragraph",
+        "text": "Cryptoquote v1.1.0 introduced an Easy-mode coach that uses the current substitutions and quotation structure to identify useful patterns, incomplete words, and incorrect guesses. The implementation is deterministic and browser-local. It does not require a model, another service, or changes to the daily quotation schedule."
+      },
+      {
+        "type": "paragraph",
+        "text": "A visible thirty-second cooldown gives each clue time to be considered. Usage is retained with the daily session and reflected in local statistics without imposing a scoring penalty. The release passed 67 unit tests and 23 browser tests before its source was integrated."
+      },
+      {
+        "type": "heading",
+        "text": "Relevant is not the same as technically correct"
+      },
+      {
+        "type": "paragraph",
+        "text": "Production play immediately revealed a limitation the original tests had missed. The coach highlighted a double-letter pattern in a word whose repeated letter had already been resolved. The observation was accurate, but it did not help the player move forward."
+      },
+      {
+        "type": "paragraph",
+        "text": "The v1.1.1 refinement excludes resolved double-letter and apostrophe-ending patterns, prioritizes nearly completed words, and retains delivered clue history across edits and reloads. Regression tests cover the observed problem. The acceptance criteria were extended in the existing ticket rather than creating a separate feature initiative."
+      },
+      {
+        "type": "paragraph",
+        "text": "The corrective release follows the same reviewed-commit gateway process as earlier versions. Source integration and deployment remain distinct, and final production acceptance still requires observation of the running application."
+      },
+      {
+        "type": "quote",
+        "text": "Assistance earns its place by reducing the work that remains, not by repeating what the person already knows."
+      }
+    ]
   }
 ];
 
