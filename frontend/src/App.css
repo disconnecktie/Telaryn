@@ -686,6 +686,14 @@ html[data-theme="kruszynko"] .eyebrow {
     min-height: 44px;
     display: block;
     text-align: left;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    line-height: 1.4;
+    padding: 10px 12px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    box-sizing: border-box;
     background: transparent;
     color: #e0e9f5;
     border-color: transparent;
@@ -809,7 +817,7 @@ html[data-theme] .mobile-more > summary.active {
 html[data-theme] .mobile-more > summary,
 html[data-theme] .mobile-more-menu > span,
 html[data-theme] .mobile-execution-nav .mobile-more-menu > button,
-  .mobile-execution-nav .mobile-more-menu > a {
+html[data-theme] .mobile-execution-nav .mobile-more-menu > a {
     color: var(--mobile-text);
   }
   html[data-theme] .mobile-more[open] > summary { background: var(--mobile-inset); }
@@ -849,4 +857,4 @@ html[data-theme] .mobile-more > summary {
 .cryptoquote-nav:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
 
 /* Public puzzle opens independently of the authenticated workspace. */
-.mobile-execution-nav .mobile-more-menu > a { text-decoration: none; display: block; box-sizing: border-box; }
+.mobile-execution-nav .mobile-more-menu > a { text-decoration: none; display: flex; align-items: center; gap: 4px; }
