@@ -28,7 +28,7 @@ import {
   completeRemainingSubtasks,
 } from "./components/tickets/bulkScopeCompletion";
 import { requiresFinalScopeResolution } from "./components/tickets/ticketScopeResolution";
-import { appendUniqueStructureItems, parseStructureList } from "./components/tickets/parseStructureList";
+import { appendUniqueStructureItems, parseStructureList, parseSubtaskList } from "./components/tickets/parseStructureList";
 import useTicketActivity from "./hooks/useTicketActivity";
 import useIntakeNavigation from "./hooks/useIntakeNavigation";
 import useMobileViewportHeight from "./hooks/useMobileViewportHeight";
@@ -1452,32 +1452,33 @@ function App({ initialLogin = false }) {
 
   function saveEditSubtask(clientKey) {
     const subtask = editSubtasks.find((item) => item.clientKey === clientKey);
-    const titles = parseStructureList(subtask?.title || "");
-
-    if (!titles.length) {
+    if (!subtask) return;
+    const items = subtask.id
+      ? [{ title: subtask.title.trim(), description: subtask.description }]
+      : parseSubtaskList(subtask.title);
+    if (!items.length || items.some((item) => !item.title)) {
       setEditTicketError("Every subtask needs a title.");
       return;
     }
-
-    if (titles.some((title) => title.length > 200)) {
+    if (items.some((item) => [...item.title].length > 200)) {
       setEditTicketError("Each subtask title must be 200 characters or fewer.");
       return;
     }
-
-    if (!subtask.id && titles.length > 1) {
+    if (!subtask.id && subtask.description?.trim() && items.some((item) => item.description)) {
+      setEditTicketError("Use the pasted descriptions or the separate description field, not both. Your draft is preserved.");
+      return;
+    }
+    if (!subtask.id) {
       setEditSubtasks((current) => current.flatMap((item) => {
         if (item.clientKey !== clientKey) return [item];
-        return titles.map((title, index) => ({
+        return items.map((parsed, index) => ({
           ...item,
           clientKey: index === 0 ? clientKey : `new-${crypto.randomUUID()}`,
-          title,
-          description: index === 0 ? item.description : "",
+          title: parsed.title,
+          description: parsed.description ?? (index === 0 ? item.description : ""),
         }));
       }));
-    } else if (!subtask.id && titles[0] !== subtask.title) {
-      updateEditSubtask(clientKey, "title", titles[0]);
     }
-
     setEditTicketError(null);
     setEditingSubtaskKey(null);
   }
@@ -1728,20 +1729,14 @@ function App({ initialLogin = false }) {
 
   function addNewTicketSubtask(event) {
     event.preventDefault();
-    const titles = appendUniqueStructureItems(
-      newTicketSubtasks,
-      parseStructureList(newSubtaskInput),
-      (subtask) => subtask.title,
-    );
-    if (!titles.length) return;
-    if (titles.some((title) => title.length > 200)) {
+    const existing = new Set(newTicketSubtasks.map((item) => item.title.toLocaleLowerCase()));
+    const items = parseSubtaskList(newSubtaskInput).filter((item) => !existing.has(item.title.toLocaleLowerCase()));
+    if (!items.length) return;
+    if (items.some((item) => [...item.title].length > 200)) {
       setNewTicketError("Each subtask title must be 200 characters or fewer.");
       return;
     }
-    setNewTicketSubtasks((current) => [
-      ...current,
-      ...titles.map((title) => ({ title, description: null })),
-    ]);
+    setNewTicketSubtasks((current) => [...current, ...items]);
     setNewSubtaskInput("");
     setNewTicketError(null);
   }
@@ -1813,6 +1808,10 @@ function App({ initialLogin = false }) {
       return;
     }
 
+    if ([...ticketPayload.title].length > 200) {
+      setNewTicketError("Ticket title must be 200 characters or fewer.");
+      return;
+    }
     setSavingNewTicket(true);
     setNewTicketError(null);
     let created = null;
@@ -1884,6 +1883,10 @@ function App({ initialLogin = false }) {
         ),
       ];
 
+      if (subtasksToCreate.some((item) => !item.title.trim() || [...item.title.trim()].length > 200)) {
+        setNewTicketError("Each subtask needs a title of 200 characters or fewer.");
+        return;
+      }
       created = await createTicket({
         ...ticketPayload,
         acceptance_criteria: criteriaToCreate.map((text, index) => ({
@@ -2111,13 +2114,18 @@ function App({ initialLogin = false }) {
       setStagedCommitSection(null);
       return;
     }
+    if ([...editForm.title.trim()].length > 200) {
+      setEditTicketError("Ticket title must be 200 characters or fewer.");
+      setStagedCommitSection(null);
+      return;
+    }
     if (editAcceptanceCriteria.some((item) => !item.text.trim())) {
       setAcceptanceCriteriaError("Every acceptance criterion needs text.");
       setStagedCommitSection(null);
       return;
     }
-    if (editSubtasks.some((item) => !item.title.trim())) {
-      setEditTicketError("Every subtask needs a title.");
+    if (editSubtasks.some((item) => !item.title.trim() || [...item.title.trim()].length > 200)) {
+      setEditTicketError("Each subtask needs a title of 200 characters or fewer.");
       setStagedCommitSection(null);
       return;
     }

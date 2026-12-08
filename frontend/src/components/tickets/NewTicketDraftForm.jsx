@@ -1,6 +1,6 @@
 // Captures human-authored draft fields and structure before creation or optional review.
 import AtlasReviewProgress from "./AtlasReviewProgress";
-import { parseStructureList } from "./parseStructureList";
+import { parseStructureList, parseSubtaskList } from "./parseStructureList";
 function NewTicketDraftForm({
   projects,
   form,
@@ -24,7 +24,7 @@ function NewTicketDraftForm({
   onCancelReview,
 }) {
   const pendingCriterionCount = parseStructureList(criterionInput).length;
-  const pendingSubtaskCount = parseStructureList(subtaskInput).length;
+  const pendingSubtaskCount = parseSubtaskList(subtaskInput).length;
   const selectedProject = projects.find((project) => project.id === form.project_id);
 
   return (
@@ -35,12 +35,15 @@ function NewTicketDraftForm({
         <input
           autoFocus
           placeholder="Give this work a short title"
+          aria-invalid={[...form.title.trim()].length > 200}
+          aria-describedby="new-ticket-title-length"
           value={form.title}
           onChange={(event) =>
             onFormChange({ ...form, title: event.target.value })
           }
         />
       </label>
+      <small id="new-ticket-title-length">{[...form.title.trim()].length}/200 characters{[...form.title.trim()].length > 200 ? " — shorten the title before saving." : ""}</small>
 
       <label className="edit-field">
         <span>Description</span>
@@ -187,7 +190,7 @@ function NewTicketDraftForm({
               onChange={(event) => onSubtaskInputChange(event.target.value)}
             />
             <small className="structure-entry-help">
-              Enter one item per line. Paste a list to add several at once.
+              Paste titles one per line, or title and description pairs using bold headings, Title: labels, or alternating blank-separated paragraphs.
             </small>
             <button type="submit" disabled={!subtaskInput.trim()}>
               {pendingSubtaskCount > 1
@@ -200,7 +203,7 @@ function NewTicketDraftForm({
             <div className="draft-input-list">
               {subtasks.map((subtask, index) => (
                 <div className="draft-input-item" key={index}>
-                  <span>{subtask.title}</span>
+                  <div><strong>{subtask.title}</strong>{subtask.description && <p className="preserve-line-breaks">{subtask.description}</p>}</div>
                   <button
                     type="button"
                     onClick={() => onRemoveSubtask(index)}

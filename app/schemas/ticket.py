@@ -41,7 +41,7 @@ class TicketCreateSubtask(BaseModel):
 
 
 class TicketCreate(BaseModel):
-    title: str
+    title: str = Field(min_length=1, max_length=200)
     description: str | None = None
     priority: TicketPriority = TicketPriority.MEDIUM
     ticket_type: TicketType = TicketType.TASK
@@ -49,6 +49,12 @@ class TicketCreate(BaseModel):
     ai_context_enabled: bool = True
     acceptance_criteria: list[TicketCreateCriterion] = Field(default_factory=list)
     subtasks: list[TicketCreateSubtask] = Field(default_factory=list)
+
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, value):
+        return value.strip() if isinstance(value, str) else value
 
 
 class TicketRead(BaseModel):
@@ -69,7 +75,7 @@ class TicketRead(BaseModel):
 
 
 class TicketUpdate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=200)
     description: str | None = None
     status: TicketStatus | None = None
     priority: TicketPriority | None = None
@@ -77,6 +83,13 @@ class TicketUpdate(BaseModel):
     project_id: int | None = None
     ai_context_enabled: bool | None = None
     status_note: str | None = None
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def clean_title(cls, value):
+        if value is None:
+            raise ValueError("A ticket title is required.")
+        return value.strip() if isinstance(value, str) else value
 
     @field_validator("status")
     @classmethod

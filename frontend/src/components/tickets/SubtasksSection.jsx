@@ -1,7 +1,7 @@
 // Renders executable ticket structure while App owns its staged drawer-session state.
 import { useRef } from "react";
 import "./SubtasksSection.css";
-import { parseStructureList } from "./parseStructureList";
+import { parseSubtaskList } from "./parseStructureList";
 import StructureReference from "./StructureReference";
 import { useDrawerValidationFocus } from "../../hooks/useDrawerTargetFocus";
 
@@ -112,6 +112,7 @@ function SubtasksSection({
                     Enter one item per line. Paste a list to add several at once.
                   </small>
                 )}
+                {!subtask.id && <small className="structure-entry-help">Title and description pairs are also supported: use bold headings, Title: labels, or alternating blank-separated paragraphs.</small>}
                 <label className="edit-field">
                   <span>Description (optional)</span>
                   <textarea
@@ -146,8 +147,8 @@ function SubtasksSection({
                     onClick={() => onSaveItemEdit(subtask.clientKey)}
                     disabled={!subtask.title.trim()}
                   >
-                    {!subtask.id && parseStructureList(subtask.title).length > 1
-                      ? `Add ${parseStructureList(subtask.title).length} Subtasks`
+                    {!subtask.id && parseSubtaskList(subtask.title).length > 1
+                      ? `Add ${parseSubtaskList(subtask.title).length} Subtasks`
                       : subtask.id
                         ? "Done"
                         : "Add Subtask"}
