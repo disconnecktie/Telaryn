@@ -298,6 +298,80 @@ export const devlogEntries = [
         "text": "The interface must communicate what was saved, not merely what was proposed."
       }
     ]
+  },
+  {
+    "slug": "from-managing-work-to-delivering-a-product",
+    "title": "From Managing Work to Delivering a Product",
+    "date": "2026-12-08",
+    "chapter": "Practice · From planning to delivery",
+    "summary": "Using Telaryn to deliver an independent application demonstrated the value of its development workflow while exposing new opportunities for refinement.",
+    "tags": [
+      "Dogfooding",
+      "Cryptoquote",
+      "Release governance"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "The Cryptoquote project began as an exercise in using Telaryn for something other than building Telaryn itself. What started as a practical test of Project Review evolved into an independent application with its own source repository, release identity, automated quality gates, and public audience."
+      },
+      {
+        "type": "paragraph",
+        "text": "The objective was not simply to produce a working puzzle. It was to carry an idea through structured requirements, implementation, editorial review, acceptance criteria, and controlled release decisions using the same workflow Telaryn was designed to support."
+      },
+      {
+        "type": "heading",
+        "text": "Independence without unnecessary infrastructure"
+      },
+      {
+        "type": "paragraph",
+        "text": "Cryptoquote was deliberately separated from Telaryn's authenticated application services. Its daily puzzles, player progress, statistics, and preferences operate within the browser without requiring accounts or additional backend persistence."
+      },
+      {
+        "type": "paragraph",
+        "text": "The existing production gateway provides public access while building the application from a specific reviewed source commit. This maintains independent release identities without introducing another operational environment or expanding access to protected workspace services."
+      },
+      {
+        "type": "heading",
+        "text": "Not everything can be validated by a test"
+      },
+      {
+        "type": "paragraph",
+        "text": "Building the quotation catalog introduced a different kind of engineering challenge. Automated validation could identify duplicate records, structural problems, and unsuitable puzzle lengths, but it could not determine whether a quotation was meaningful or appropriate for a general audience."
+      },
+      {
+        "type": "paragraph",
+        "text": "The resulting collection of 365 quotations from 34 authors required editorial judgment alongside automated checks. Proposed replacements were reviewed and explicitly approved while preserving the scheduled positions and identities of unaffected puzzles."
+      },
+      {
+        "type": "paragraph",
+        "text": "That distinction reinforced a principle already established within Telaryn: automation can reduce the burden of review, but it does not replace the judgment responsible for the outcome."
+      },
+      {
+        "type": "heading",
+        "text": "Delivery creates better requirements"
+      },
+      {
+        "type": "paragraph",
+        "text": "Once Cryptoquote became publicly accessible, development priorities began to change. Automatic letter advancement, daily countdowns, and social achievement cards emerged from practical use rather than speculative requirements."
+      },
+      {
+        "type": "paragraph",
+        "text": "The achievement card implementation introduced browser-generated images for social sharing while preserving the application's independence from external services. Its automated verification passed 59 unit tests and 21 browser tests before the source release was approved."
+      },
+      {
+        "type": "paragraph",
+        "text": "Further feedback identified opportunities to simplify sharing controls, improve countdown placement, and strengthen mobile navigation between Telaryn and Cryptoquote."
+      },
+      {
+        "type": "paragraph",
+        "text": "These observations became the next refinement priorities rather than justification for an immediate expansion into accounts, competitive rankings, or additional infrastructure."
+      },
+      {
+        "type": "quote",
+        "text": "A useful product does not need every possible feature. It needs a reliable path from intent to delivery, followed by the discipline to learn from actual use."
+      }
+    ]
   }
 ];
 
