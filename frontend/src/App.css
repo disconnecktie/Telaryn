@@ -841,3 +841,6 @@ html[data-theme] .mobile-more > summary {
     font-size: 16px;
   }
 }
+
+.cryptoquote-nav { display:block; text-decoration:none; font:inherit; }
+.cryptoquote-nav:focus-visible { outline:2px solid currentColor; outline-offset:2px; }
