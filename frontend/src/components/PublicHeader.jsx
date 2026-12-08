@@ -55,6 +55,7 @@ export default function PublicHeader({ onSignIn, className = "" }) {
         {PUBLIC_LINKS.map((item) => (
           <PublicNavigationLink key={item.to} {...item} />
         ))}
+        <a className="public-site-nav__link" href="/cryptoquote/">Daily Cryptoquote</a>
       </nav>
 
       <button className="public-sign-in-button" type="button" onClick={onSignIn}>
