@@ -38,7 +38,24 @@ message with that key must return an error. Stop the server with Ctrl+C.
 The explicit pytest check exercises ASGI Streamable HTTP initialization,
 tool discovery, annotations, calls, structured results, validation and
 write/read/replay behavior. Inspector tests the real listening socket.
-Neither proves ChatGPT compatibility. Local test results are pending.
+Neither proves ChatGPT compatibility.
+
+## Local verification evidence — 2026-12-12
+
+Owner-reported verification at commit `32dad8aae8c9bbb9c9232586333d1e4b23067b19`:
+
+- Python 3.12.0 on Windows, isolated SDK environment: 1 pytest test passed
+  in 1.31 seconds; one Starlette TestClient dependency deprecation warning.
+- Independent MCP Inspector connection, discovery and invocation of all five tools.
+- Synthetic write/read-back and same-key replay returned the same record identifier;
+  replay reported `created=false`.
+- No real application data or remote endpoint involved.
+
+PR #29 source review CI passed backend, frontend and container/migration jobs;
+private history secret audit passed. Source-boundary and publication-gate jobs
+reported four new experiment paths outside the explicit allowlist. The proposed
+exact-path allowlist is subject to owner review; content and history scans remain
+enabled. No production deployment is authorized.
 
 ## Subsequent gate
 
@@ -47,6 +64,6 @@ and client compatibility before any remote deployment. A synthetic HTTPS
 endpoint may be considered after approval; never expose this local instance.
 A real Telaryn integration must reuse authorized application services.
 
-TKT-137: ST-002 implementation candidate only; AC-002 remains open pending
-verification. ST-001 / AC-001 remain open pending authenticated and write
+TKT-137: the owner has marked ST-002 and AC-002 complete for local
+verification only. External authenticated connectivity remains unverified. ST-001 / AC-001 remain open pending authenticated and write
 client feasibility. No other acceptance criteria are claimed complete.
