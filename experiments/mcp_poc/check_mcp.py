@@ -36,6 +36,18 @@ def test_streamable_http_tools():
         tools = {t["name"]: t for t in rpc("tools/list", {})["tools"]}
         assert set(tools) == {"telaryn_ping", "telaryn_server_info", "telaryn_test_echo",
                               "telaryn_test_write", "telaryn_test_read"}
+        expected_fields = {
+            "telaryn_ping": {"ok", "server", "timestamp_utc"},
+            "telaryn_server_info": {"name", "version", "environment", "capabilities", "production_access"},
+            "telaryn_test_echo": {"message"},
+            "telaryn_test_write": {"record_id", "created"},
+            "telaryn_test_read": {"record_id", "message"},
+        }
+        for name, fields in expected_fields.items():
+            schema = tools[name].get("outputSchema")
+            assert schema is not None, f"{name} is missing its output schema"
+            assert set(schema["properties"]) == fields, (name, schema)
+            assert set(schema["required"]) == fields, (name, schema)
         assert tools["telaryn_test_write"]["annotations"]["readOnlyHint"] is False
         assert tools["telaryn_test_write"]["annotations"]["idempotentHint"] is True
         for name in tools.keys() - {"telaryn_test_write"}:
@@ -44,7 +56,11 @@ def test_streamable_http_tools():
         def call(name, arguments, *, error=False):
             result = rpc("tools/call", {"name": name, "arguments": arguments})
             assert bool(result.get("isError", False)) == error, result
-            return result if error else result["structuredContent"]
+            if error:
+                return result
+            assert "structuredContent" in result, (name, result)
+            assert set(result["structuredContent"]) == expected_fields[name], (name, result)
+            return result["structuredContent"]
 
         assert call("telaryn_ping", {})["ok"] is True
         assert call("telaryn_server_info", {})["production_access"] is False
