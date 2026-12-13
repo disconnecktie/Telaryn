@@ -94,16 +94,29 @@ role and scope restrictions, AI-excluded tickets and parent projects,
 archive restrictions, live membership and account changes, replay isolation,
 privacy revalidation and concurrent retries.
 
-Optional manual launch: run `& $py auth_server.py` and enter two distinct
-random URL-safe strings of at least 32 characters into the hidden prompts
-(generate them locally using Python's secrets.token_urlsafe(32)). Use only
-synthetic credentials, not a password or real API key. Configure Inspector
-for Streamable HTTP at http://127.0.0.1:8766/mcp with the corresponding
-Bearer authorization header. Do not share credential values or disable
-security protections. Both credentials expire after 15 minutes; stop the
-server to discard all state. The Alpha token is read/write; the Bravo token
-is read-only. The automated tests additionally exercise a separate Bravo
-grant for the same user as Alpha.
+Optional manual launch (PowerShell, from experiments/mcp_poc):
+```powershell
+$alpha = & $py -c "import secrets; print(secrets.token_urlsafe(32))"
+$bravo = & $py -c "import secrets; print(secrets.token_urlsafe(32))"
+$env:TELARYN_POC_ALPHA_TOKEN = $alpha
+$env:TELARYN_POC_BRAVO_TOKEN = $bravo
+try { & $py auth_server.py }
+finally {
+    Remove-Item Env:TELARYN_POC_ALPHA_TOKEN, Env:TELARYN_POC_BRAVO_TOKEN -ErrorAction SilentlyContinue
+}
+```
+The launcher removes credentials from its own environment and rejects missing,
+short, malformed or duplicate values without printing them. The parent shell
+retains its variables until cleanup; use only synthetic values and close the
+shell after testing. Configure Inspector for Streamable HTTP at
+http://127.0.0.1:8766/mcp with the corresponding Bearer authorization header.
+Copy the values locally before launch or view them in a separate local terminal
+when needed; do not share them or disable security protections.
+Both credentials expire after 15 minutes; stop the server to discard all state.
+The Alpha token is read/write; Bravo is read-only. Automated tests additionally
+exercise a separate Bravo grant for the same user as Alpha. Five launcher
+regression cases were added after the initial ten passing tests; rerun all
+15 cases before merge. No hidden console input is required.
 
 Tool definitions are discoverable after authentication; each invocation
 independently validates its grant, role, scope and workspace. No user or
