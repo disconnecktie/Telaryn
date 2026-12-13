@@ -235,3 +235,15 @@ login credentials and sessions.
 The live tests are not ChatGPT compatibility evidence. No remote
 HTTPS, refresh-token flow, real user login, persistent grants, production
 service reuse, or human approval of real mutations is implemented.
+
+### Live verification evidence
+
+The owner confirmed successful browser-based local OAuth verification,
+including the Bravo read-only workflow, at the PR #34 implementation
+head `d223a1d04f64e930cb6a51e8c00a6ecff59342ab`. This is an
+owner-reported result; the individual terminal PASS messages and the
+47-case regression summary have not been transcribed into the review
+record. Exact-head Source Review CI (49110560873) and Private History
+Secret Audit (49110560857) both passed. This evidence-only update
+requires refreshed repository checks. External ChatGPT OAuth
+compatibility and production authorization remain unverified.
