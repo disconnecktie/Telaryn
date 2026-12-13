@@ -304,7 +304,14 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
     @app.after_request
     def no_cache(response):
         response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # A no-referrer HTML document can emit Origin: null on a form POST.
+        # Permit origin-only referrers on external login/consent documents;
+        # never disclose their path/query, and keep redirects/API errors private.
+        form_page = (external is not None and request.method == "GET"
+                     and request.path in {"/authorize", "/authorize/login"}
+                     and response.status_code == 200
+                     and response.mimetype == "text/html")
+        response.headers["Referrer-Policy"] = "strict-origin" if form_page else "no-referrer"
         response.headers["Content-Security-Policy"] = (
             "default-src 'none'; form-action 'self' " + callback + "; "
             "frame-ancestors 'none'; base-uri 'none'")

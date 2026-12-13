@@ -95,9 +95,17 @@ class HTTPSGate:
 
         async def no_cache(message):
             if message["type"] == "http.response.start":
+                # Mirror the narrow Flask form-document policy. Do not let
+                # an upstream response choose arbitrary referrer disclosure.
+                form_page = (scope.get("method") == "GET"
+                             and scope.get("path") in {"/authorize", "/authorize/login"}
+                             and message["status"] == 200
+                             and any(k.lower() == b"content-type"
+                                     and v.split(b";", 1)[0].strip().lower() == b"text/html"
+                                     for k, v in message.get("headers", [])))
                 forced = {
                     b"cache-control": b"no-store",
-                    b"referrer-policy": b"no-referrer",
+                    b"referrer-policy": b"strict-origin" if form_page else b"no-referrer",
                     b"x-content-type-options": b"nosniff",
                     b"strict-transport-security": b"max-age=300",
                 }
