@@ -462,3 +462,57 @@ datetime adapter in existing workspace migration tests. No failures.
 Exact-head CI passed: Telaryn Private History Secret Audit (49164512568); Telaryn Source Review CI (49164512621).
 Refreshed checks are required for this evidence-only commit.
 The existing 110-case synthetic suite remains separate evidence.
+
+### Phase 2: persistent MCP grant foundation (PR #44 candidate)
+
+PR #43 merged at `07fadf173ef914ec5a5b7ebd899bb65b5e03f1e1`;
+post-merge Source Review CI 49167283857 and Private History Secret
+Audit 49167283889 passed. The owner reported the successful 282-test
+backend regression and 20 targeted policy tests.
+
+Add a separate mcp_grants table and internal service. Each record
+contains an exact user/workspace, issuer/client/resource, a nonempty
+read-only scope subset, SHA-256 digest of a distinct high-entropy
+opaque credential, issuance time, fixed 15-minute expiry and optional
+revocation time. No raw token is persisted. The raw credential may
+only be returned externally after successful transaction commit and
+a future authenticated OAuth consent/code exchange. Never pass
+client-controlled identities or binding configuration to issuance.
+Verification resolves identity and workspace exclusively from the
+stored grant; validates exact configured binding, timestamps, digest
+and revocation; then reuses the authoritative read policy to verify
+current membership, active account and permitted scope. Revocation
+is idempotent and does not revoke browser sessions or other grants.
+There are no routes, feature exposure, refresh credentials or new
+dependencies. The internal token-based revoke helper is not a
+public revocation endpoint or an account management UI.
+
+Migration a109b010c003 is additive, with candidate parent a108b010c002
+(the inspected existing bootstrap repair revision). Full directory
+enumeration was unavailable via the repository connector; the new
+migration test explicitly checks that the resulting graph has one
+head. Verify this locally before merging. Downgrade removes only
+the new table and invalidates all associated grants; no production
+migration is authorized by this PR.
+
+Twenty-three expected new test cases cover persisted digest-only
+credentials, independent revocation, browser session separation,
+binding mismatches, malformed/unknown credentials, scope ceilings,
+expiry boundaries, current membership changes, denied and rolled-back
+issuance, and disposable upgrade/downgrade/re-upgrade. Extend the
+existing disposable PostgreSQL CI verification with issuance,
+verification in a fresh session and revocation in a subsequent
+session. SQLite local results and PostgreSQL CI results are pending.
+
+This increment checks current authorization on every verification,
+but it does not permanently invalidate a grant when an account or
+membership is temporarily disabled/removed and later restored before
+expiry. Add durable revocation on authoritative account/membership
+changes before external use, along with lifecycle cleanup, grant
+management, audited issuance and revocation, authenticated consent,
+client registration and code/PKCE verification, and an explicit
+feature gate. The future adapter must use a fresh request transaction
+and bind service access to its verified principal; concurrency and
+in-flight revocation semantics require separate review. Read
+projections, privacy filtering and production service integration
+remain open. No live migration or deployment performed.
