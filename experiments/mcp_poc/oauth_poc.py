@@ -8,7 +8,7 @@ from authlib.oauth2.rfc6749 import AuthorizationCodeMixin, ClientMixin, OAuth2Er
 from authlib.oauth2.rfc6749.grants import AuthorizationCodeGrant
 from authlib.oauth2.rfc7636 import CodeChallenge
 from flask import Flask, jsonify, redirect, render_template_string, request, session
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from authlib.oauth2.rfc7009 import RevocationEndpoint
 
@@ -23,24 +23,30 @@ CAPACITY = 64
 
 
 class Client(ClientMixin):
+    def __init__(self, client_id=CLIENT_ID, callback=CALLBACK, auth_method="none", secret_hash=None):
+        self.client_id = client_id
+        self.callback = callback
+        self.auth_method = auth_method
+        self.secret_hash = secret_hash
+
     def get_client_id(self):
-        return CLIENT_ID
+        return self.client_id
 
     def get_default_redirect_uri(self):
-        return CALLBACK
+        return self.callback
 
     def get_allowed_scope(self, scope):
         scopes = set((scope or "").split())
         return " ".join(sorted(scopes)) if scopes and scopes <= ALL else None
 
     def check_redirect_uri(self, redirect_uri):
-        return redirect_uri == CALLBACK
+        return redirect_uri == self.callback
 
     def check_client_secret(self, client_secret):
-        return False
+        return bool(self.secret_hash and compare_digest(self.secret_hash, digest(client_secret)))
 
     def check_endpoint_auth_method(self, method, endpoint):
-        return endpoint in {"token", "revocation"} and method == "none"
+        return endpoint in {"token", "revocation"} and method == self.auth_method
 
     def check_response_type(self, response_type):
         return response_type == "code"
@@ -74,9 +80,17 @@ class Code(AuthorizationCodeMixin):
         return self.scope
 
 
-def build_authorization_app(store: Store, *, login_hashes=None):
+def build_authorization_app(store: Store, *, login_hashes=None, external=None):
     """Optional browser mode accepts process-local synthetic login codes."""
     browser_mode = login_hashes is not None
+    issuer = ISSUER if external is None else external.issuer
+    callback = CALLBACK if external is None else external.callback
+    client_id = CLIENT_ID if external is None else external.client_id
+    auth_method = "none" if external is None else external.auth_method
+    secret_hash = None if external is None else external.secret_hash
+    if external is not None and (not browser_mode or store.client != client_id
+                                 or store.resource != external.resource):
+        raise ValueError("External simulation requires matching store and browser login.")
     if browser_mode and (set(login_hashes) != set(store.users)
                          or len(set(login_hashes.values())) != len(login_hashes)):
         raise ValueError("Distinct synthetic login credentials required.")
@@ -85,7 +99,8 @@ def build_authorization_app(store: Store, *, login_hashes=None):
         SECRET_KEY=token_urlsafe(32),
         SESSION_COOKIE_HTTPONLY=True,
         SESSION_COOKIE_SAMESITE="Strict",
-        TRUSTED_HOSTS=["127.0.0.1"],
+        TRUSTED_HOSTS=[urlsplit(issuer).hostname],
+        SESSION_COOKIE_SECURE=external is not None,
         MAX_CONTENT_LENGTH=16384,
         OAUTH2_SCOPES_SUPPORTED=sorted(ALL),
         OAUTH2_TOKEN_EXPIRES_IN={"authorization_code": TOKEN_TTL},
@@ -95,11 +110,18 @@ def build_authorization_app(store: Store, *, login_hashes=None):
         app.config.update(SESSION_COOKIE_NAME="telaryn_synthetic_oauth",
                           SESSION_COOKIE_PATH="/authorize",
                           PERMANENT_SESSION_LIFETIME=900)
-    client = Client()
+    client = Client(client_id, callback, auth_method, secret_hash)
     failed_logins = 0
     codes: dict[str, Code] = {}
     consumed: dict[str, str] = {}
     pending_consents: dict[str, dict] = {}
+    pending_logins: dict[str, dict] = {}
+    authenticated: dict[str, dict] = {}
+
+    def prune(table):
+        for key in list(table):
+            if table[key]["expires"] <= time():
+                del table[key]
     app.extensions["synthetic_oauth_codes"] = codes
 
     def allowed(consent, scopes):
@@ -119,12 +141,12 @@ def build_authorization_app(store: Store, *, login_hashes=None):
         token["resource"] = code.resource
 
     server = AuthorizationServer(
-        app, query_client=lambda client_id: client if client_id == CLIENT_ID else None,
+        app, query_client=lambda candidate: client if candidate == client_id else None,
         save_token=save_token,
     )
 
     class Grant(AuthorizationCodeGrant):
-        TOKEN_ENDPOINT_AUTH_METHODS = ["none"]
+        TOKEN_ENDPOINT_AUTH_METHODS = [auth_method]
 
         def save_authorization_code(self, raw_code, oauth_request):
             data = oauth_request.payload.data
@@ -170,7 +192,7 @@ def build_authorization_app(store: Store, *, login_hashes=None):
             return self.client_id == oauth_client.get_client_id()
 
     class Revoke(RevocationEndpoint):
-        CLIENT_AUTH_METHODS = ["none"]
+        CLIENT_AUTH_METHODS = [auth_method]
 
         def query_token(self, raw, hint):
             key = digest(raw)
@@ -183,11 +205,18 @@ def build_authorization_app(store: Store, *, login_hashes=None):
 
     server.register_endpoint(Revoke)
 
+    def client_fields():
+        if auth_method == "client_secret_basic":
+            return set()
+        if auth_method == "client_secret_post":
+            return {"client_id", "client_secret"}
+        return {"client_id"}
+
     @app.post("/revoke")
     def revoke():
         if (request.args or request.mimetype != "application/x-www-form-urlencoded"
-                or not {"client_id", "token"} <= set(request.form)
-                or set(request.form) - {"client_id", "token", "token_type_hint"}
+                or not (client_fields() | {"token"}) <= set(request.form)
+                or set(request.form) - (client_fields() | {"token", "token_type_hint"})
                 or any(len(request.form.getlist(k)) != 1 for k in request.form)):
             return error("invalid_request")
         with store.lock:
@@ -197,6 +226,12 @@ def build_authorization_app(store: Store, *, login_hashes=None):
     def local_bounds():
         if len(request.query_string) > 2048:
             return error("invalid_request")
+        if external is not None:
+            if request.scheme != "https" or request.host != external.host:
+                return error("invalid_origin", 403)
+            if request.method == "POST" and request.path.startswith("/authorize"):
+                if request.headers.get("Origin") != issuer.rstrip("/"):
+                    return error("invalid_origin", 403)
 
     @app.route("/authorize/login", methods=["GET", "POST"])
     def login():
@@ -208,6 +243,12 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                 if not session.get("login_query"):
                     return error("invalid_request")
                 nonce = token_urlsafe(32)
+                if external is not None:
+                    prune(pending_logins)
+                    if len(pending_logins) >= CAPACITY:
+                        return error("temporarily_unavailable", 503)
+                    pending_logins[digest(nonce)] = {
+                        "query": session["login_query"], "expires": time() + CODE_TTL}
                 session["login_nonce"] = nonce
                 return render_template_string(
                     """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -224,6 +265,11 @@ def build_authorization_app(store: Store, *, login_hashes=None):
             form = request.form
             nonce = session.pop("login_nonce", "")
             pending = session.pop("login_query", None)
+            if external is not None:
+                record = pending_logins.pop(digest(nonce), None)
+                if (not record or record["expires"] <= time()
+                        or record["query"] != pending):
+                    return error("invalid_login", 400)
             if (not pending or not nonce or set(form) != {"nonce", "user", "password"}
                     or any(len(form.getlist(k)) != 1 for k in form)
                     or not compare_digest(nonce.encode(), form["nonce"].encode())):
@@ -239,6 +285,15 @@ def build_authorization_app(store: Store, *, login_hashes=None):
             session.clear()
             session["synthetic_user"] = user
             session["login_request"] = digest(urlencode(sorted(pending.items())))
+            if external is not None:
+                prune(authenticated)
+                if len(authenticated) >= CAPACITY:
+                    return error("temporarily_unavailable", 503)
+                handle = token_urlsafe(32)
+                authenticated[digest(handle)] = {
+                    "user": user, "request": session["login_request"],
+                    "expires": time() + CODE_TTL}
+                session["login_handle"] = handle
             session.permanent = True
             return redirect("/authorize?" + urlencode(pending), code=303)
 
@@ -248,21 +303,21 @@ def build_authorization_app(store: Store, *, login_hashes=None):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; form-action 'self' http://127.0.0.1:8768; "
+            "default-src 'none'; form-action 'self' " + callback + "; "
             "frame-ancestors 'none'; base-uri 'none'")
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @app.get("/.well-known/oauth-authorization-server")
     def metadata():
-        return jsonify(issuer=ISSUER, authorization_endpoint=ISSUER + "authorize",
-                       token_endpoint=ISSUER + "token",
-                       revocation_endpoint=ISSUER + "revoke",
-                       revocation_endpoint_auth_methods_supported=["none"],
+        return jsonify(issuer=issuer, authorization_endpoint=issuer + "authorize",
+                       token_endpoint=issuer + "token",
+                       revocation_endpoint=issuer + "revoke",
+                       revocation_endpoint_auth_methods_supported=[auth_method],
                        response_types_supported=["code"],
                        grant_types_supported=["authorization_code"],
                        code_challenge_methods_supported=["S256"],
-                       token_endpoint_auth_methods_supported=["none"],
+                       token_endpoint_auth_methods_supported=[auth_method],
                        scopes_supported=sorted(ALL))
 
     def error(name, status=400):
@@ -279,11 +334,11 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                     or any(len(args.getlist(k)) != 1 for k in args)
                     or not args.get("state") or not args.get("code_challenge")
                     or args.get("code_challenge_method") != "S256"
-                    or args.get("redirect_uri") != CALLBACK
-                    or args.get("client_id") != CLIENT_ID
+                    or args.get("redirect_uri") != callback
+                    or args.get("client_id") != client_id
                     or args.get("response_type") != "code"):
                 return error("invalid_request")
-            if args["resource"] != RESOURCE:
+            if args["resource"] != store.resource:
                 return error("invalid_target")
             try:
                 grant = server.get_consent_grant(end_user=user)
@@ -291,6 +346,13 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                 return error(exc.error)
             fresh_login = (not browser_mode or session.get("login_request") ==
                            digest(urlencode(sorted(args.items()))))
+            if external is not None:
+                handle = session.get("login_handle", "")
+                record = authenticated.get(digest(handle))
+                fresh_login = (fresh_login and record is not None
+                               and record["expires"] > time()
+                               and record["user"] == user
+                               and record["request"] == session.get("login_request"))
             if not store.users.get(user) or not fresh_login:
                 if browser_mode and request.method == "GET":
                     session.clear()
@@ -325,10 +387,12 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                         </select></label></p>
                         <button name="decision" value="approve" {% if not workspaces %}disabled{% endif %}>Approve</button>
                         <button name="decision" value="deny">Deny</button></form></html>""",
-                        user=user, client=CLIENT_ID, scopes=scopes, nonce=nonce,
+                        user=user, client=client_id, scopes=scopes, nonce=nonce,
                         workspaces=workspaces)
                 return jsonify(user=user, workspaces=workspaces, scopes=scopes,
                                consent_nonce=nonce)
+            if external is not None:
+                authenticated.pop(digest(session.pop("login_handle", "")), None)
             nonce = session.pop("consent", None)
             pending = pending_consents.pop(digest(nonce), None) if nonce else None
             form = request.form
@@ -350,11 +414,11 @@ def build_authorization_app(store: Store, *, login_hashes=None):
     @app.post("/token")
     def token():
         if (request.args or request.mimetype != "application/x-www-form-urlencoded"
-                or set(request.form) != {"grant_type", "client_id", "code",
-                                         "redirect_uri", "code_verifier", "resource"}
+                or set(request.form) != (client_fields() | {"grant_type", "code",
+                                         "redirect_uri", "code_verifier", "resource"})
                 or any(len(request.form.getlist(k)) != 1 for k in request.form)):
             return error("invalid_request")
-        if request.form["resource"] != RESOURCE:
+        if request.form["resource"] != store.resource:
             return error("invalid_target")
         # Serializes code lookup, PKCE validation, issuance and consumption.
         # A real implementation needs durable transactional storage.

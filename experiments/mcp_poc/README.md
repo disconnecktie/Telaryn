@@ -250,3 +250,58 @@ PASS lines were not transcribed; the live result is owner-confirmed. Exact-head 
 Secret Audit (49110560857) both passed. This evidence-only update
 requires refreshed repository checks. External ChatGPT OAuth
 compatibility and production authorization remain unverified.
+
+## Simulated external HTTPS hardening (PR #36 candidate)
+
+PR #35's external security gate was squash-merged at
+`581a21b18c709febbe5c139d61441de7ddec7e2e`. Both post-merge workflows passed
+(Source Review CI 49116907357; Private History Secret Audit 49116907374).
+
+This increment parameterizes the existing synthetic store's resource and
+client identity, Authlib's issuer/registration and cookie security,
+and MCP tool-level OAuth scope declarations. It uses an ASGI ingress gate
+with an isolated a2wsgi adapter, exact HTTPS host/path/method checks,
+bounded requests and body reads, global rate/concurrency/lifetime limits,
+no-store responses and rejection of foreign origins. Incoming proxy headers
+are ignored; the simulated scope itself must already be HTTPS. Browser-mode
+external login and consent are bounded, expiring, server-side transactions.
+The simulation uses one in-memory store and no real accounts.
+
+The predefined client accepts one configured auth method (none,
+client_secret_basic or client_secret_post); no dynamic client registration
+or client metadata fetching is implemented. All three methods require S256
+PKCE and an exact callback. The test callback and issuer are reserved
+synthetic fixtures, not a real ChatGPT registration. RFC 9207 issuer
+response identification is not advertised; the callback-ID-specific
+ChatGPT URI must be copied from actual management settings in a later gate.
+
+From the experiment directory:
+
+```powershell
+$oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
+& $oauthPy -m pip install -r requirements-oauth.txt
+& $oauthPy -m pip check
+& $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py check_external_oauth.py -v
+```
+
+Owner-reported local verification at PR #36 implementation head
+`87c2dec709da1ae637a8073747d01b97a7eb8503`: 76/76 cases passed (47 prior + 29 new) in 5.36 seconds,
+with one previously observed Starlette TestClient dependency deprecation
+warning and no failures. This is simulated HTTPS verification, not a live
+TLS or ChatGPT connection. A dependency advisory audit remains pending.
+The new tests exercise simulated HTTPS, three predefined client methods,
+secure cookies, matching metadata, authentication challenges, tool scopes,
+workspace isolation, revocation, origin/path/method/size rejection,
+proxy-header spoofing, bounded rate/lifetime and stale-login replay.
+
+Do not launch, tunnel or expose this simulation. No external listener is
+provided. Before actual external use, review all resolved dependencies
+and advisories, verify serving configuration, trusted loopback edge
+transport and forwarded HTTPS reconstruction, test concurrency and
+shutdown behavior under real sockets, verify logging redaction across
+the entire edge/origin chain, and collect the actual client registration
+requirements. Those gates remain open. A successful test run establishes
+in-process HTTPS configuration feasibility only, not real TLS, remote
+transport, ChatGPT compatibility or production readiness.
+
+Reference: https://developers.openai.com/plugins/build/auth
