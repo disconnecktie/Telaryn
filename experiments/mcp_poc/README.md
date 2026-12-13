@@ -370,7 +370,12 @@ $oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
 & $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py check_external_oauth.py check_external_socket.py -v
 ```
 
-Expected 92 cases (76 prior and 16 new), pending local execution.
+Owner-reported local verification at PR #37 implementation head
+`49b8f9a04842adc4020c3df0e1f488067cf77899`: all 92 cases passed (76 prior and 16 new) in 18.48
+seconds, with one previously observed Starlette TestClient deprecation
+warning and no failures. Real loopback TCP and simulated trusted edge
+behavior are verified by the explicit suite; actual Cloudflare and TLS
+transport remain unverified.
 The new test module starts Uvicorn on a prebound ephemeral loopback
 socket, uses a test-only HTTPX transport to emulate the trusted TLS
 edge, and checks runtime configuration, OAuth discovery, login,
