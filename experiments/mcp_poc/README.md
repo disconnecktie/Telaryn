@@ -444,8 +444,10 @@ cases cover a complete read-only flow, invalid/duplicate/unknown
 extensions, missing resource and locale tampering. Test locale
 values are synthetic examples, not captured user values.
 
-Expected expanded suite: 100 cases (92 prior + 8 new), pending local
-execution. Stop the experimental origin before changing branches.
+Owner-reported local verification at PR #39 implementation head
+`ebcc92ee781b899a8710030495a76f840870fa2e`: all 100 cases passed (92 prior + 8 new) in 20.91
+seconds, with one known Starlette TestClient deprecation warning and
+no failures. Actual ChatGPT authorization retry remains pending. Stop the experimental origin before changing branches.
 Repeat the dependency audit and live security checks before retrying
 with a fresh ChatGPT authorization request. Keep the same exact
 registered callback if the dialog is unchanged; a new registration
