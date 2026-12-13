@@ -279,8 +279,14 @@ $oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
 
 The new test suite exercises metadata, code issuance, state/redirect binding,
 PKCE, consent tampering/replay, resource and scope enforcement, code expiry
-and replay, live membership checks and MCP token use. Results are pending
-execution. All production acceptance criteria remain subject to their
+and replay, live membership checks and MCP token use. Owner-reported local verification at PR #33 implementation head
+`45b5a23f7ea057ec88299279ec322e13cc71db54`: all 37 tests passed (15 prior
+regression cases and 22 OAuth cases), with only the previously observed
+Starlette TestClient dependency deprecation warning. Exact-head Source
+Review CI (49105945716) and Private History Secret Audit (49105945708)
+both passed. The explicit experiment tests were run locally, not by
+ordinary root pytest discovery. The evidence update is documentation-only
+and requires refreshed repository checks. All production acceptance criteria remain subject to their
 original gates. A later increment must evaluate a supported FastAPI/ASGI
 integration or separate reviewed authorization adapter, real authenticated
 consent, durable transactional grants, refresh/revocation, safe logging,
