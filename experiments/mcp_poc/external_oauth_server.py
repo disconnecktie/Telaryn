@@ -104,9 +104,9 @@ def server_config(app, *, port=PORT):
                           lifespan="on")
 
 
-async def serve_bounded(server, deadline):
+async def serve_bounded(server, deadline, *, sockets=None):
     """Stop accepting requests at deadline and shut down the origin."""
-    task = asyncio.create_task(server.serve())
+    task = asyncio.create_task(server.serve(sockets=sockets))
     try:
         timeout = max(0, deadline - monotonic())
         await asyncio.wait({task}, timeout=timeout)
