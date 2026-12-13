@@ -10,6 +10,7 @@ from uuid import uuid4
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -107,7 +108,9 @@ def digest(raw: str) -> str:
 class Store:
     """All records and grants are synthetic, bounded and process-local."""
 
-    def __init__(self):
+    def __init__(self, *, resource=RESOURCE, client="synthetic-local-client"):
+        self.resource = resource
+        self.client = client
         self.lock = RLock()
         self.users = {"user-a": True, "user-b": True}
         self.members = {("user-a", "alpha"): "owner",
@@ -130,7 +133,7 @@ class Store:
                 "TKT-004": Ticket("TKT-004", str(uuid4()), "PRJ-003", f"{workspace} archived ticket"),
             }
 
-    def issue(self, user, workspace, scopes=ALL, *, lifetime=900, resource=RESOURCE, raw=None):
+    def issue(self, user, workspace, scopes=ALL, *, lifetime=900, resource=None, raw=None):
         """Local fixture only. Not exposed as an MCP tool or HTTP endpoint."""
         raw = token_urlsafe(32) if raw is None else raw
         if len(raw) < 32 or not frozenset(scopes) <= ALL:
@@ -142,7 +145,8 @@ class Store:
             if key in self.grants or len(self.grants) >= 64:
                 raise ValueError("Invalid synthetic credential configuration.")
             self.grants[key] = Grant(str(uuid4()), user, workspace,
-                                     frozenset(scopes), int(time()) + lifetime, resource)
+                                     frozenset(scopes), int(time()) + lifetime,
+                                     self.resource if resource is None else resource, self.client)
         return raw
 
     def revoke(self, raw):
@@ -154,7 +158,8 @@ class Store:
         """Caller holds lock. Never fall back to a default workspace."""
         grant = self.grants.get(digest(raw))
         if (grant is None or grant.revoked or grant.expires <= time()
-                or grant.resource != RESOURCE or not self.users.get(grant.user)
+                or grant.resource != self.resource or grant.client != self.client
+                or not self.users.get(grant.user)
                 or (grant.user, grant.workspace) not in self.members
                 or self.members[(grant.user, grant.workspace)] not in {"owner", "reader"}):
             return None
@@ -254,15 +259,25 @@ class StrictMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-def build_server(store: Store, *, issuer: str = ISSUER):
+def build_server(store: Store, *, issuer: str = ISSUER, external_host=None):
+    security = None
+    if external_host:
+        security = TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[external_host], allowed_origins=["https://" + external_host])
+
+    def scheme(*scopes):
+        return {"securitySchemes": [{"type": "oauth2", "scopes": list(scopes)}]}
+
+
     mcp = StrictMCP("Telaryn synthetic authorization POC", host="127.0.0.1", port=8766,
                     stateless_http=True, json_response=True, max_request_body_size=16384,
-                    token_verifier=Verifier(store),
+                    token_verifier=Verifier(store), transport_security=security,
                     auth=AuthSettings(issuer_url=AnyHttpUrl(issuer),
-                                      resource_server_url=AnyHttpUrl(RESOURCE),
+                                      resource_server_url=AnyHttpUrl(store.resource),
                                       required_scopes=[], validate_token_resource=True))
 
-    @mcp.tool(annotations=READ_HINT, structured_output=True)
+    @mcp.tool(annotations=READ_HINT, structured_output=True, meta=scheme())
     def telaryn_whoami() -> Identity:
         """Identify only the synthetic user and workspace for this credential."""
         with store.lock:
@@ -270,7 +285,7 @@ def build_server(store: Store, *, issuer: str = ISSUER):
             return {"user": grant.user, "workspace": grant.workspace,
                     "scopes": sorted(store.scopes(grant))}
 
-    @mcp.tool(annotations=READ_HINT, structured_output=True)
+    @mcp.tool(annotations=READ_HINT, structured_output=True, meta=scheme(PROJECT_READ))
     def telaryn_list_projects() -> Projects:
         """List visible synthetic projects in the authorized workspace."""
         with store.lock:
@@ -278,7 +293,7 @@ def build_server(store: Store, *, issuer: str = ISSUER):
             return {"projects": [p.view() for p in store.projects[grant.workspace].values()
                                  if p.visible]}
 
-    @mcp.tool(annotations=READ_HINT, structured_output=True)
+    @mcp.tool(annotations=READ_HINT, structured_output=True, meta=scheme(READ))
     def telaryn_list_tickets() -> Tickets:
         """List visible synthetic tickets in the authorized workspace."""
         with store.lock:
@@ -286,20 +301,20 @@ def build_server(store: Store, *, issuer: str = ISSUER):
             return {"tickets": [t.view() for t in store.tickets[grant.workspace].values()
                                 if t.visible and store.projects[grant.workspace][t.project_reference].visible]}
 
-    @mcp.tool(annotations=READ_HINT, structured_output=True)
+    @mcp.tool(annotations=READ_HINT, structured_output=True, meta=scheme(READ))
     def telaryn_get_ticket(reference: Ref) -> TicketView:
         """Resolve a local or opaque ticket identifier inside the grant workspace."""
         with store.lock:
             return store.ticket(store.principal(READ), reference).view()
 
-    @mcp.tool(annotations=WRITE_HINT, structured_output=True)
+    @mcp.tool(annotations=WRITE_HINT, structured_output=True, meta=scheme(WRITE))
     def telaryn_create_ticket(project_reference: Ref, title: Text, idempotency_key: Key) -> Mutation:
         """Create a temporary synthetic ticket. Never use actual work data."""
         with store.lock:
             return store.mutate(store.principal(WRITE), "create",
                                 project_reference, title, idempotency_key)
 
-    @mcp.tool(annotations=WRITE_HINT, structured_output=True)
+    @mcp.tool(annotations=WRITE_HINT, structured_output=True, meta=scheme(WRITE))
     def telaryn_update_ticket(reference: Ref, title: Text, idempotency_key: Key) -> Mutation:
         """Update a temporary synthetic ticket title; no production access."""
         with store.lock:
