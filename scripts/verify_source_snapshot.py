@@ -44,6 +44,9 @@ ALLOWED_MCP_POC = {
     "experiments/mcp_poc/oauth_poc.py",
     "experiments/mcp_poc/check_oauth_poc.py",
     "experiments/mcp_poc/requirements-oauth.txt",
+    "experiments/mcp_poc/live_oauth_server.py",
+    "experiments/mcp_poc/live_oauth_client.py",
+    "experiments/mcp_poc/check_live_oauth.py",
 }
 
 SENSITIVE_PATTERNS = {
