@@ -526,3 +526,55 @@ References:
 Actual ChatGPT token exchange and tool invocation remain unverified.
 A future browser-driven regression suite should cover the full
 cross-site redirect, cookie, form submission and callback sequence.
+
+### Authenticated ChatGPT end-to-end verification (PR #42 candidate)
+
+On 13 December 2026, the owner successfully connected the custom
+Telaryn MCP POC plugin in ChatGPT Plus using the synthetic OAuth
+authorization server. PR #41 merged at
+`4a785cb917a2a20815792fe031994d309e9545b9`; both post-merge workflows
+passed. The owner reported all 110 regression cases passed.
+
+Live browser consent for user-b initially offered no eligible
+workspace because ChatGPT requested projects:read, tickets:read
+and tickets:write. This is consistent with the synthetic reader
+role denying write scope. Why ChatGPT requested the combined
+scopes despite the intended read-only defaults remains to be
+investigated. The subsequent owner authorization used user-a,
+workspace alpha, with all three scopes.
+
+All six MCP tools became discoverable and were successfully
+invoked directly from the ChatGPT conversation through the
+authenticated plugin, not the independent HTTPX client:
+
+- whoami returned user-a, alpha, and the three requested scopes.
+- list_projects returned PRJ-001 alpha project and PRJ-003 alpha archive.
+- list_tickets initially returned TKT-001 alpha ticket and TKT-004
+  alpha archived ticket. Private fixtures were absent.
+- get_ticket retrieved TKT-001 successfully.
+- create_ticket created one disposable synthetic ticket TKT-005
+  in PRJ-001, with replayed=false. An identical retry returned
+  the same opaque identifier and replayed=true.
+- update_ticket changed the title of TKT-005, with replayed=false.
+  An identical retry returned the same updated record and replayed=true.
+- Subsequent get_ticket returned the updated title; list_tickets
+  contained exactly one record with the new ticket's identifier.
+
+This establishes actual ChatGPT OAuth authorization, tool discovery,
+authenticated reads and synthetic writes, and sequential idempotent
+retries. The live reader consent denial is owner-reported; the
+successful tool results were directly observed by the assistant.
+No real Telaryn data, user accounts, credentials, production
+services or database were involved. No live cross-workspace
+token switching, revocation or token refresh was demonstrated
+in ChatGPT. Automated synthetic isolation and revocation tests
+remain separate evidence. Browser-driven automation, final edge
+logging review, repeated advisory audit evidence, persistent
+authorization, production service reuse and real-write approval
+remain open. Stop both experimental processes and remove the
+temporary public route and scoped edge credential rule after
+testing; revoke/remove the test plugin connection. The in-memory
+store and grants are discarded at origin shutdown.
+
+This is proof of authenticated client feasibility, not production
+readiness or completion of the entire TKT-137 implementation.
