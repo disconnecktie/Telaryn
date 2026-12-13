@@ -94,7 +94,7 @@ def test_metadata_and_authenticated_mcp_resource(env):
         metadata = http.get("/.well-known/oauth-protected-resource/mcp")
         assert metadata.status_code == 200
         assert metadata.json()["resource"] == RESOURCE
-        assert ISSUER.rstrip("/") in [v.rstrip("/") for v in metadata.json()["authorization_servers"]]
+        assert ISSUER in metadata.json()["authorization_servers"]
         a = MCPClient(http, token).connect()
         assert a.call("telaryn_whoami") == {
             "user": "user-a", "workspace": "alpha", "scopes": sorted(ALL)}
