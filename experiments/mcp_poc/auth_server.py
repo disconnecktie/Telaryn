@@ -309,12 +309,30 @@ def build_server(store: Store):
     return mcp
 
 
-if __name__ == "__main__":
-    from getpass import getpass
+def store_from_environment() -> Store:
+    """Read and clear temporary local launcher credentials; fail closed."""
+    import os
+    import re
 
+    alpha = os.environ.pop("TELARYN_POC_ALPHA_TOKEN", "")
+    bravo = os.environ.pop("TELARYN_POC_BRAVO_TOKEN", "")
+    if (not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", alpha)
+            or not re.fullmatch(r"[A-Za-z0-9_-]{32,256}", bravo)
+            or alpha == bravo):
+        raise ValueError(
+            "Set TELARYN_POC_ALPHA_TOKEN and TELARYN_POC_BRAVO_TOKEN "
+            "to distinct random URL-safe synthetic credentials (32-256 characters)."
+        )
     store = Store()
-    print("Local synthetic experiment only. Supply two distinct random test credentials.")
-    store.issue("user-a", "alpha", raw=getpass("Alpha test credential: "))
-    store.issue("user-b", "bravo", scopes={READ, PROJECT_READ},
-                raw=getpass("Bravo test credential: "))
+    store.issue("user-a", "alpha", raw=alpha)
+    store.issue("user-b", "bravo", scopes={READ, PROJECT_READ}, raw=bravo)
+    return store
+
+
+if __name__ == "__main__":
+    try:
+        store = store_from_environment()
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
+    print("Local synthetic experiment only. Credentials loaded; listening on loopback.")
     build_server(store).run(transport="streamable-http")
