@@ -478,8 +478,10 @@ binding, scope checks and independent revocation remain unchanged.
 Six additional tests cover initial redirect cookie attributes,
 missing-session denial and absent/foreign Origin on login and consent
 POSTs with an established session. Existing external cookie assertions
-are updated to Lax. Expected explicit suite: 106 cases, pending owner
-execution. HTTPX/TestClient do not enforce browser SameSite policy;
+are updated to Lax. Owner-reported local verification at PR #40 implementation head
+`c5025118881a5f6021b7f961c59133195512b3cf`: all 106 cases passed (100 prior + six new).
+Execution duration and warning summary were not supplied. Actual
+browser session handoff verification remains pending. HTTPX/TestClient do not enforce browser SameSite policy;
 successful tests establish the emitted cookie and server-side
 validation contract, not actual browser compatibility.
 
