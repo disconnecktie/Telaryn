@@ -99,7 +99,9 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
     app.config.update(
         SECRET_KEY=token_urlsafe(32),
         SESSION_COOKIE_HTTPONLY=True,
-        SESSION_COOKIE_SAMESITE="Strict",
+        # External OAuth needs a cookie on cross-site top-level GET redirects.
+        # POSTs still require exact origin and single-use transaction nonces.
+        SESSION_COOKIE_SAMESITE="Lax" if external is not None else "Strict",
         TRUSTED_HOSTS=[urlsplit(issuer).hostname],
         SESSION_COOKIE_SECURE=external is not None,
         MAX_CONTENT_LENGTH=16384,
