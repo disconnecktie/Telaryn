@@ -117,12 +117,52 @@ def require_utc(value: str, label: str) -> None:
     )
 
 
+def verify_mcp_grant_persistence(email: str) -> None:
+    """Verify a grant in the disposable migrated PostgreSQL database."""
+    from app.models.mcp_grant import MCPGrant
+    from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
+    from app.services.mcp_grants import (
+        MCPBinding, issue_mcp_grant, verify_mcp_grant, revoke_mcp_grant,
+    )
+
+    binding = MCPBinding(
+        "https://auth.example.test/", "postgres-verification",
+        "https://mcp.example.test/mcp",
+    )
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        workspace = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        grant, token = issue_mcp_grant(
+            db, user_id=user.id, workspace_id=workspace.id,
+            scopes=READ_SCOPES, binding=binding,
+        )
+        grant_id, workspace_id = grant.id, workspace.id
+        db.commit()
+    with SessionLocal() as db:
+        persisted = db.get(MCPGrant, grant_id)
+        require(persisted.token_hash != token, "MCP raw credential was stored.")
+        principal = verify_mcp_grant(
+            db, token=token, binding=binding, required_scope=TICKET_READ,
+        )
+        require(principal.workspace_id == workspace_id, "MCP grant workspace mismatch.")
+        revoke_mcp_grant(db, token=token, binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        try:
+            verify_mcp_grant(db, token=token, binding=binding, required_scope=TICKET_READ)
+        except MCPAccessDenied:
+            pass
+        else:
+            raise RuntimeError("Revoked MCP credential remained valid.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
 
     password = secrets.token_urlsafe(24)
     email = create_verification_identity(password)
+    verify_mcp_grant_persistence(email)
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}
