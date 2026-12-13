@@ -326,7 +326,7 @@ def test_external_login_without_session_is_rejected():
         assert not store.grants
 
 
-@pytest.mark.parametrize("origin", [None, "https://foreign.invalid"])
+@pytest.mark.parametrize("origin", [None, "null", "https://foreign.invalid"])
 def test_lax_cookie_does_not_allow_cross_origin_login(origin):
     config, store, app, passwords, _ = setup()
     with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
@@ -341,7 +341,7 @@ def test_lax_cookie_does_not_allow_cross_origin_login(origin):
         assert not store.grants
 
 
-@pytest.mark.parametrize("origin", [None, "https://foreign.invalid"])
+@pytest.mark.parametrize("origin", [None, "null", "https://foreign.invalid"])
 def test_lax_cookie_does_not_allow_cross_origin_consent(origin):
     config, store, app, passwords, _ = setup()
     with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
@@ -353,3 +353,59 @@ def test_lax_cookie_does_not_allow_cross_origin_consent(origin):
                                    "workspace": "bravo", "decision": "approve"})
         assert response.status_code == 403
         assert not store.grants
+
+
+def test_external_form_referrer_policy_is_narrow():
+    config, store, app, passwords, secret = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        verifier, query = query_for(config, {READ, PROJECT_READ})
+        start = http.get("/authorize", params=query)
+        assert start.status_code == 303
+        assert start.headers.get_list("referrer-policy") == ["no-referrer"]
+        login_page = http.get(start.headers["location"])
+        assert login_page.status_code == 200
+        assert login_page.headers.get_list("referrer-policy") == ["strict-origin"]
+        assert login_page.headers["cache-control"] == "no-store"
+        signed_in = http.post("/authorize/login", headers={"Origin": ORIGIN},
+                              data={"nonce": field(login_page, "nonce"), "user": "user-b",
+                                    "password": passwords["user-b"]})
+        assert signed_in.status_code == 303
+        assert signed_in.headers.get_list("referrer-policy") == ["no-referrer"]
+        consent_page = http.get(signed_in.headers["location"])
+        assert consent_page.status_code == 200
+        assert consent_page.headers.get_list("referrer-policy") == ["strict-origin"]
+        assert consent_page.headers["cache-control"] == "no-store"
+        approved = approve(http, query, consent_page, "bravo")
+        assert approved.status_code == 302
+        assert approved.headers.get_list("referrer-policy") == ["no-referrer"]
+        data = parse_qs(urlsplit(approved.headers["location"]).query)
+        token = exchange(http, config, secret, verifier, data["code"][0])
+        assert token.status_code == 200
+        assert token.headers.get_list("referrer-policy") == ["no-referrer"]
+        for path in ("/.well-known/oauth-authorization-server",
+                     "/.well-known/oauth-protected-resource/mcp", "/mcp", "/unknown"):
+            response = http.get(path)
+            assert response.headers.get_list("referrer-policy") == ["no-referrer"]
+        bad = http.get("/authorize")
+        assert bad.status_code == 400
+        assert bad.headers.get_list("referrer-policy") == ["no-referrer"]
+        mcp = MCPClient(http, token.json()["access_token"]).connect()
+        assert mcp.call("telaryn_whoami")["workspace"] == "bravo"
+
+
+def test_external_flask_form_policy_matches_gate():
+    from oauth_poc import build_authorization_app
+
+    config, store, _, passwords, _ = setup()
+    app = build_authorization_app(store, external=config,
+                                  login_hashes={u: digest(p) for u, p in passwords.items()})
+    with app.test_client() as client:
+        _, query = query_for(config, {READ, PROJECT_READ})
+        start = client.get("/authorize", base_url=ISSUER, query_string=query)
+        assert start.status_code == 303
+        assert start.headers.getlist("Referrer-Policy") == ["no-referrer"]
+        page = client.get("/authorize/login", base_url=ISSUER)
+        assert page.status_code == 200
+        assert page.headers.getlist("Referrer-Policy") == ["strict-origin"]
+        metadata = client.get("/.well-known/oauth-authorization-server", base_url=ISSUER)
+        assert metadata.headers.getlist("Referrer-Policy") == ["no-referrer"]
