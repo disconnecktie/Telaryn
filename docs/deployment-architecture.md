@@ -246,3 +246,45 @@ provider, then external HTTPS synthetic verification.
   ST-006 security tests remain open. AC-003 and AC-014 through AC-021 remain
   unverified; AC-001, AC-004 through AC-013 likewise are not completed by
   this document. AC-002/ST-002 represent local connectivity only.
+
+### OAuth provider feasibility decision (13 December 2026)
+
+Owner selected Authlib for the local experiment, deferring Keycloak unless
+future identity-management needs justify its separate infrastructure. This is
+not approval to adopt a production authorization server. Authlib 1.9.11 is
+the pinned feasibility candidate; its documented Flask server integration is
+used only in the test experiment, not installed in the FastAPI application.
+Keep grant, membership, permission and privacy policy provider-independent.
+
+The isolated experiment under experiments/mcp_poc uses a predefined public
+client, an exact callback, S256 PKCE, resource binding, explicit consent,
+one-time expiring authorization codes, opaque access tokens and the existing
+synthetic MCP resource server. Flask test fixtures inject authenticated
+synthetic sessions; there is deliberately no runnable listener, real login,
+OAuth refresh, dynamic registration, production migration or external
+connection. The consent fixture endpoint is not a real Telaryn consent UI.
+Code replay invalidates the corresponding synthetic access grant. Revocation
+is exercised through the existing synthetic store, not an OAuth revocation
+endpoint. Both authorization and resource stores are process-local.
+
+Create a separate local Python virtual environment for the OAuth experiment
+and run the three explicit test modules from experiments/mcp_poc:
+
+```powershell
+python -m venv "$env:TEMP\telaryn-mcp-oauth-venv"
+$oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
+& $oauthPy -m pip install -r requirements-oauth.txt
+& $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py -v
+```
+
+The new test suite exercises metadata, code issuance, state/redirect binding,
+PKCE, consent tampering/replay, resource and scope enforcement, code expiry
+and replay, live membership checks and MCP token use. Results are pending
+execution. All production acceptance criteria remain subject to their
+original gates. A later increment must evaluate a supported FastAPI/ASGI
+integration or separate reviewed authorization adapter, real authenticated
+consent, durable transactional grants, refresh/revocation, safe logging,
+TLS and current ChatGPT client registration/compatibility.
+
+References: https://docs.authlib.org/en/stable/ and
+https://developers.openai.com/plugins/build/auth .
