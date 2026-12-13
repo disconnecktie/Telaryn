@@ -171,3 +171,67 @@ production access was involved. ST-010 and ST-006 remain in progress;
 AC-014 through AC-021 require authoritative application implementation
 and verification. The next gate is OAuth provider feasibility and a
 separate standards-compliant synthetic authorization flow.
+
+## Live browser OAuth experiment (PR #34 candidate)
+
+This is a separate loopback-only increment following the 37 passing
+Authlib feasibility tests. The original test-fixture authorization mode
+remains available. Browser mode adds temporary random synthetic user login
+codes, an HTML workspace consent form, a predefined public client with
+PKCE, callback state validation, and an Authlib RFC 7009 revocation endpoint.
+Do not expose these endpoints through a tunnel, proxy or public deployment.
+The browser cookie is scoped to the authorization path; it is not a real
+Telaryn session. Login and consent use nonce checks; grant decisions and
+tokens remain process-local. These are feasibility controls, not production
+login or session-hardening approval.
+
+From a clean checkout of the feature branch:
+
+```powershell
+cd C:\Dev\Telaryn\experiments\mcp_poc
+$oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
+& $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py -v
+```
+
+Expected 47 cases (37 prior, 10 new). Results are pending local execution.
+Stop any earlier synthetic servers occupying ports 8766 or 8767.
+In the first PowerShell terminal run:
+
+```powershell
+& $oauthPy live_oauth_server.py
+```
+
+The server prints fresh synthetic login codes for user-a and user-b once.
+Do not paste these codes into chat, save them, or enter real account
+credentials. The same process hosts OAuth on 127.0.0.1:8767 and MCP on
+127.0.0.1:8766. No access token is printed by the client. In a second terminal:
+
+```powershell
+cd C:\Dev\Telaryn\experiments\mcp_poc
+$oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
+& $oauthPy live_oauth_client.py --user user-a --workspace alpha --write
+```
+
+In the browser, sign in using user-a's temporary code and approve Alpha.
+The independent local client opens 127.0.0.1:8768/callback, validates the
+returned state, exchanges the code, checks MCP discovery and workspace
+visibility, creates one synthetic ticket and retries with the same
+idempotency key, then revokes the credential and checks HTTP 401.
+The callback listener times out after three minutes. Use the browser
+prompt rather than copying access tokens.
+
+Then run the read-only case:
+
+```powershell
+& $oauthPy live_oauth_client.py --user user-b --workspace bravo
+```
+
+Sign in as user-b and approve Bravo; the client checks read-only write
+rejection and independent token revocation. Both commands use only
+synthetic fixtures. Stop the launcher with Ctrl+C and close browser tabs
+after testing. Restarting the server discards all grants, records,
+login credentials and sessions.
+
+The live tests are not ChatGPT compatibility evidence. No remote
+HTTPS, refresh-token flow, real user login, persistent grants, production
+service reuse, or human approval of real mutations is implemented.
