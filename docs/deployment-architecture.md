@@ -294,3 +294,124 @@ TLS and current ChatGPT client registration/compatibility.
 
 References: https://docs.authlib.org/en/stable/ and
 https://developers.openai.com/plugins/build/auth .
+
+### External synthetic OAuth verification gate (13 December 2026)
+
+Baseline: PR #34 merged at `38aadeffc82f0a309608c81294ec3b78ba03669b`. Owner confirmed all 47
+local regression cases and both live synthetic browser workflows. Post-merge
+Source Review CI 49113359101 and Private History Secret Audit 49113359157
+passed. Local authorization feasibility does not authorize remote exposure.
+
+#### Candidate topology
+
+Evaluate a temporary named Cloudflare Tunnel with a dedicated experimental
+HTTPS hostname, a single loopback-bound gateway, and an isolated in-memory
+synthetic OAuth/resource server. The hostname is operator-owned configuration,
+not an identifier to commit to this public repository. Use a path allowlist
+for OAuth metadata, protected-resource metadata, authorization/login/consent,
+token exchange, revocation and /mcp. All other paths fail closed. Do not attach
+the tunnel to the production gateway, existing unauthenticated POC or current
+local OAuth launcher. Do not modify production DNS routes, identities,
+database, credentials or infrastructure. No public access before review and
+owner approval. An OpenAI Secure MCP Tunnel is an alternative for private
+resource-server transport, but its OAuth authorization server still requires
+separate reachability; it also requires appropriate Platform permissions
+and an associated workspace.
+
+#### Registration and protocol compatibility
+
+Use the actual custom-plugin UI's OAuth configuration. Prefer a single
+pre-registered client, with the exact callback copied from that connection's
+management page, and a token authentication method supported by the client.
+If the UI requires a confidential client, use independently generated
+client credentials held outside source and Authlib's established client
+authentication implementation. If a public-client registration is supported,
+require PKCE S256. Require S256 in either case. Do not enable arbitrary
+redirects, anonymous registration, broad client metadata fetching or
+unverified callback URLs as a convenience. If the chosen mode is not
+supported, stop and review CIMD or DCR separately. Do not advertise RFC 9207
+issuer identification until every applicable success and error redirect
+returns the exact configured issuer.
+
+Replace hardcoded loopback identifiers with explicit validated HTTPS
+configuration in a separate experimental launcher. The resource identifier,
+authorization-server issuer and discovery URLs must agree exactly, including
+paths and trailing slashes. Bind token grants to the configured client and
+resource rather than the synthetic fixture defaults. Keep the current local
+test behavior intact. Advertise exact supported methods, scopes and per-tool
+OAuth security metadata; validate actual HTTP-level 401 challenge handling
+with ChatGPT. Start in full OAuth mode rather than mixed anonymous discovery.
+Keep refresh disabled for the first short-lived experiment; if the actual
+client requires refresh, implement and test it separately rather than
+silently widening the grant. Do not infer compatibility from local tests.
+
+#### Pre-exposure review and tests
+
+The current launcher uses the Werkzeug development server, fixed loopback
+URLs, a local-only cookie configuration, and a synthetic bounded store.
+These are not suitable for direct external publication. Before creating a
+public route, implement and verify:
+
+- Reviewed serving stack (no development server or debugger), single worker
+  for shared ephemeral state, no public bind, explicit process lifetime and
+  shutdown. Review maintained dependency versions and advisory results for
+  the actual resolved experimental environment, including transitive packages.
+- Exact host, path and method allowlists; controlled external HTTPS URL
+  reconstruction independent of arbitrary forwarding headers. Reject
+  unexpected Origin headers on MCP and cross-origin form submissions;
+  enforce transport security and body/URL/concurrency/rate limits.
+- Secure HttpOnly host-only cookies; no browser cookies accepted as MCP
+  tokens. Require expiring server-side single-use login and consent
+  transactions, nonce binding, exact redirect validation, and temporary
+  random synthetic identity credentials. Prevent stale cookie replay.
+  Bound credential attempts and all in-memory stores. No real login routes.
+- TLS at edge, explicit origin configuration; no cache of auth or MCP
+  responses; no diagnostic recording of codes, credentials, query strings,
+  cookies or bearer tokens. Disable verbose OAuth and access logging.
+- Authenticated MCP tools only. Resource/client/scope binding, current
+  membership/role checks, independent revocation, private-resource filtering,
+  overlapping identifiers and idempotent synthetic writes must remain
+  effective under external URL configuration. Include rejection tests for
+  wrong host/origin, wrong issuer/resource/client/callback, missing PKCE,
+  invalid/expired/replayed grants and concurrent requests.
+- Explicit operator-controlled lifetime, tested stop/cleanup procedure,
+  no background service installation. Revoke grants by discarding the
+  isolated process, stop tunnel, remove dedicated route and disconnect
+  the test plugin. Never expose the local POC merely to troubleshoot.
+
+Keep the existing 47-case regression suite and add external-configuration
+and ingress tests. Perform a dependency audit and exact-head review before
+any remote connection. Review the new launcher with local simulated HTTPS
+requests first; TLS and actual proxy behavior must subsequently be checked
+using the approved experimental route.
+
+#### External acceptance evidence
+
+1. Dedicated endpoint serves matching public metadata and rejects
+   unauthenticated work-data calls; wrong origin/host and forbidden paths
+   fail closed. No production routing or data changes.
+2. Actual ChatGPT plugin links with OAuth, exact callback and workspace
+   consent; discovery and authenticated identity/read tools succeed.
+3. Two independent workspace grants return only their own visible synthetic
+   records, including overlapping references. Verify negative foreign-ID
+   and write-permission cases.
+4. Explicit synthetic write scope permits a bounded test mutation and
+   idempotent retry if the account/client supports it. Read-only grant
+   cannot mutate. Never equate a client confirmation prompt with approval
+   of an authoritative Telaryn write.
+5. Revocation rejects later requests with the old grant. Record actual
+   client errors/limitations, check disconnect behavior, stop experiment
+   and remove route. Do not claim full ChatGPT compatibility until observed.
+
+This is a design-only gate, not an externally runnable implementation or
+deployment approval. No actual endpoint, tunnel, registration credentials
+or account-specific callback has been created or collected. ST-001/AC-001
+client feasibility remains open pending actual ChatGPT verification;
+ST-010/ST-006 and authoritative application acceptance criteria remain open.
+
+References (reviewed 13 December 2026):
+- https://developers.openai.com/plugins/build/auth
+- https://developers.openai.com/api/docs/guides/custom-mcp-server
+- https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
+- https://developers.cloudflare.com/tunnel/get-started/
+- https://developers.cloudflare.com/tunnel/reference/origin-parameters/
