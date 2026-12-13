@@ -454,5 +454,11 @@ deployment changes in this increment.
 New isolated application database tests (20 expected cases) exercise
 explicit multi-workspace binding, foreign workspace denial, malformed
 identity and scope rejection, read-only scope enforcement and current
-account/membership/role changes. Local execution and CI remain pending.
+account/membership/role changes. Owner-reported local verification at implementation head
+`affc4a39e25bb1757882d6de41ccecda3c1ea5c6`: all 20 targeted authorization tests passed.
+Full application suite: 282 passed, 4 subtests passed, 4 warnings,
+91.96 seconds. Warnings concern the deprecated Python 3.12 SQLite
+datetime adapter in existing workspace migration tests. No failures.
+Exact-head CI passed: Telaryn Private History Secret Audit (49164512568); Telaryn Source Review CI (49164512621).
+Refreshed checks are required for this evidence-only commit.
 The existing 110-case synthetic suite remains separate evidence.
