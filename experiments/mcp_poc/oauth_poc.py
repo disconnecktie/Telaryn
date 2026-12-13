@@ -92,6 +92,7 @@ def build_authorization_app(store: Store):
     client = Client()
     codes: dict[str, Code] = {}
     consumed: dict[str, str] = {}
+    pending_consents: dict[str, dict] = {}
     app.extensions["synthetic_oauth_codes"] = codes
 
     def allowed(consent, scopes):
@@ -201,15 +202,24 @@ def build_authorization_app(store: Store):
                                 if u == user and allowed(Consent(user, w), scopes))
             if request.method == "GET":
                 nonce = token_urlsafe(32)
-                session["consent"] = {"nonce": nonce, "params": args.to_dict(), "user": user}
+                for key in list(pending_consents):
+                    if pending_consents[key]["expires"] <= time():
+                        del pending_consents[key]
+                if len(pending_consents) >= CAPACITY:
+                    return error("temporarily_unavailable", 503)
+                pending_consents[digest(nonce)] = {"nonce": nonce, "params": args.to_dict(),
+                                                   "user": user, "expires": time() + CODE_TTL}
+                session["consent"] = nonce
                 return jsonify(user=user, workspaces=workspaces, scopes=scopes,
                                consent_nonce=nonce)
-            pending = session.pop("consent", None)
+            nonce = session.pop("consent", None)
+            pending = pending_consents.pop(digest(nonce), None) if nonce else None
             form = request.form
-            if (not pending or pending["user"] != user or pending["params"] != args.to_dict()
+            if (not pending or pending["expires"] <= time() or pending["user"] != user
+                    or pending["params"] != args.to_dict()
                     or set(form) != {"consent_nonce", "workspace", "decision"}
                     or any(len(form.getlist(k)) != 1 for k in form)
-                    or not compare_digest(pending["nonce"], form["consent_nonce"])):
+                    or not compare_digest(pending["nonce"].encode(), form["consent_nonce"].encode())):
                 return error("invalid_consent")
             if form["decision"] == "deny":
                 return server.create_authorization_response(grant=grant, grant_user=None)
