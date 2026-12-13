@@ -14,7 +14,7 @@ from auth_server import digest
 from external_oauth_poc import ExternalConfig, build_external_simulation
 
 EDGE_HEADER = b"x-telaryn-poc-edge"
-PORT = 8769
+PORT = 18769
 
 
 def valid_secret(value):

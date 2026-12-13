@@ -330,7 +330,7 @@ not include pip check output. PR #36 was merged at
 
 ## Authenticated loopback origin and socket verification (PR #37 candidate)
 
-The new launcher runs a single Uvicorn worker on 127.0.0.1:8769,
+The new launcher runs a single Uvicorn worker on 127.0.0.1:18769,
 never a public interface. It requires explicit local-edge enablement,
 a canonical configured HTTPS issuer, exact registered callback, client
 auth method, and a separate random edge credential. Configuration values
@@ -390,3 +390,17 @@ PR. External client registration, verified edge header injection and
 logging controls, actual TLS, final dependency advisory scan and
 owner-approved exposure remain separate gates. The socket tests are
 not ChatGPT compatibility evidence. No production readiness is claimed.
+
+### Local origin port correction (PR #38 candidate)
+
+During tunnel setup the owner observed an existing Windows HTTP.sys
+listener on 127.0.0.1:8769 (PID 4, active request queue associated with
+another process). Port 18769 had no TCP entries at the time of inspection.
+Use 127.0.0.1:18769 for the experimental origin and the dedicated tunnel
+service URL. Do not stop or modify the unrelated Windows service.
+Recheck port availability before launch. Keep the tunnel stopped until
+the dedicated route points to the corrected port and verify that the
+stopped origin produces a tunnel connection error before enabling it.
+The 92-case suite previously passed on the PR #37 implementation;
+verification of this port correction is pending. Network tests use
+ephemeral loopback ports and are independent of the launcher default.
