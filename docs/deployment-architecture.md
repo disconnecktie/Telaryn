@@ -415,3 +415,50 @@ References (reviewed 13 December 2026):
 - https://developers.openai.com/api/docs/guides/secure-mcp-tunnels
 - https://developers.cloudflare.com/tunnel/get-started/
 - https://developers.cloudflare.com/tunnel/reference/origin-parameters/
+
+### Phase 2: authoritative MCP authorization boundary (PR #43 candidate)
+
+PR #42 merged at `fa5a5d39514b4a19368eadcc2eacbde4ff77e796`; both
+post-merge workflows passed (Source Review CI 49163896068 and Private
+History Secret Audit 49163896067). The owner confirmed the synthetic
+origin and tunnel were stopped, the test plugin disconnected, and the
+temporary public route and edge credential rule removed. Cleanup is
+owner-reported; no independent infrastructure inspection was performed.
+
+The first application integration increment introduces an internal
+read-only membership policy using existing authoritative User,
+Workspace and WorkspaceMembership tables. It requires explicit user
+and workspace IDs derived from a future verified server-side grant,
+a nonempty subset of supported read scopes and the required operation
+scope. Current active account and exact workspace membership are
+checked against the database each time, using scalar role selection
+rather than cached relationships. Only the application's currently
+implemented owner role is allowed; unknown roles and all write scopes
+fail closed. Denials do not distinguish missing, foreign or disabled
+identities. No bootstrap workspace fallback or fabricated AuthSession
+is used. Existing browser session behavior is unchanged.
+
+The new helper is not a credential verifier or an HTTP dependency and
+does not itself prove that a supplied user ID was authenticated.
+Never call it using client-controlled identity/workspace arguments.
+It has no routes or production call sites yet. A later increment must
+implement persistent, independently revocable grants, verify issuer,
+client, resource, expiry and revocation before resolving this policy,
+and bind service access to the resulting principal in the same request
+transaction. Existing request_workspace legacy fallback must not be
+used for MCP. Do not expose actual project/ticket tools until shared
+service authorization and AI-context filtering are implemented and
+tested. No new dependencies, migration, runtime configuration or
+deployment changes in this increment.
+
+New isolated application database tests (20 expected cases) exercise
+explicit multi-workspace binding, foreign workspace denial, malformed
+identity and scope rejection, read-only scope enforcement and current
+account/membership/role changes. Owner-reported local verification at implementation head
+`affc4a39e25bb1757882d6de41ccecda3c1ea5c6`: all 20 targeted authorization tests passed.
+Full application suite: 282 passed, 4 subtests passed, 4 warnings,
+91.96 seconds. Warnings concern the deprecated Python 3.12 SQLite
+datetime adapter in existing workspace migration tests. No failures.
+Exact-head CI passed: Telaryn Private History Secret Audit (49164512568); Telaryn Source Review CI (49164512621).
+Refreshed checks are required for this evidence-only commit.
+The existing 110-case synthetic suite remains separate evidence.
