@@ -67,3 +67,55 @@ A real Telaryn integration must reuse authorized application services.
 TKT-137: the owner has marked ST-002 and AC-002 complete for local
 verification only. External authenticated connectivity remains unverified. ST-001 / AC-001 remain open pending authenticated and write
 client feasibility. No other acceptance criteria are claimed complete.
+
+## Separate authenticated synthetic experiment (ST-010 candidate)
+
+`auth_server.py` is a second server, listening only on 127.0.0.1:8766.
+Do not tunnel it or connect it to any real application or account.
+It uses the existing isolated MCP SDK pin and SDK bearer authentication
+with explicit resource validation. The issuer is deliberately nonexistent;
+there is no OAuth authorization server, browser login, discovery compatibility,
+refresh flow, or production authentication. A token is valid only in the
+current synthetic process. No real Telaryn sessions are used.
+
+From the repository root in PowerShell (reuse the isolated venv):
+
+```powershell
+cd experiments/mcp_poc
+$py = "$env:TEMP\telaryn-mcp-poc-venv\Scripts\python.exe"
+& $py -m pytest check_mcp.py check_auth_mcp.py -v
+```
+
+The new explicit protocol tests create independent in-memory fixtures. They
+exercise missing/invalid/expired/wrong-resource/revoked credentials, two
+users and two workspaces, a single user with grants to both workspaces,
+overlapping local IDs, foreign opaque IDs, workspace/identity override,
+role and scope restrictions, AI-excluded tickets and parent projects,
+archive restrictions, live membership and account changes, replay isolation,
+privacy revalidation and concurrent retries.
+
+Optional manual launch: run `& $py auth_server.py` and enter two distinct
+random URL-safe strings of at least 32 characters into the hidden prompts
+(generate them locally using Python's secrets.token_urlsafe(32)). Use only
+synthetic credentials, not a password or real API key. Configure Inspector
+for Streamable HTTP at http://127.0.0.1:8766/mcp with the corresponding
+Bearer authorization header. Do not share credential values or disable
+security protections. Both credentials expire after 15 minutes; stop the
+server to discard all state. The Alpha token is read/write; the Bravo token
+is read-only. The automated tests additionally exercise a separate Bravo
+grant for the same user as Alpha.
+
+Tool definitions are discoverable after authentication; each invocation
+independently validates its grant, role, scope and workspace. No user or
+workspace selection is accepted in tool arguments. The strict argument
+guard rejects unexpected top-level fields because the SDK's default argument
+model may ignore them. The experimental store is bounded, locked and
+process-local. It is not durable, and the synthetic write path is not a
+production human-approval mechanism. No journal tools, real application
+service reuse, audit persistence, browser-session revocation checks, or
+production authorization criteria are claimed verified by these tests.
+
+The original unauthenticated POC remains unchanged and loopback-only.
+Review the exact two new source paths; no broad allowlist exception.
+Run both explicit test modules locally; ordinary root pytest does not
+discover them. Results are pending owner execution and review.
