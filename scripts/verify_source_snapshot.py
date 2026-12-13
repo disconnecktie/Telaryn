@@ -32,6 +32,15 @@ ALLOWED_SCRIPTS = {
 ALLOWED_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/private-history-secret-audit.yml"}
 SOURCE_PREFIXES = ("app/", "frontend/", "alembic/", "tests/")
 
+# TKT-137: explicitly reviewed synthetic local-only MCP experiment paths.
+# No blanket experiments prefix; these files remain subject to content scans.
+ALLOWED_MCP_POC = {
+    "experiments/mcp_poc/README.md",
+    "experiments/mcp_poc/check_mcp.py",
+    "experiments/mcp_poc/requirements.txt",
+    "experiments/mcp_poc/server.py",
+}
+
 SENSITIVE_PATTERNS = {
     "private-personal-email": re.compile(
         r"[\w.+-]+@(?:gmail|yahoo|outlook|icloud)\.com", re.IGNORECASE
@@ -59,7 +68,7 @@ def tracked_files() -> list[str]:
 
 
 def acceptable_path(path: str) -> bool:
-    if path in ALLOWED_ROOT_FILES or path in ALLOWED_DOCS:
+    if path in ALLOWED_ROOT_FILES or path in ALLOWED_DOCS or path in ALLOWED_MCP_POC:
         return True
     if path in ALLOWED_SCRIPTS or path in ALLOWED_WORKFLOWS:
         return True
