@@ -193,7 +193,7 @@ $oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
 & $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py -v
 ```
 
-Expected 47 cases (37 prior, 10 new). Results are pending local execution.
+Expected 47 cases (37 prior, 10 new). Owner confirmed all 47 passed.
 Stop any earlier synthetic servers occupying ports 8766 or 8767.
 In the first PowerShell terminal run:
 
@@ -241,9 +241,12 @@ service reuse, or human approval of real mutations is implemented.
 The owner confirmed successful browser-based local OAuth verification,
 including the Bravo read-only workflow, at the PR #34 implementation
 head `d223a1d04f64e930cb6a51e8c00a6ecff59342ab`. This is an
-owner-reported result; the individual terminal PASS messages and the
-47-case regression summary have not been transcribed into the review
-record. Exact-head Source Review CI (49110560873) and Private History
+owner-reported result. The owner subsequently confirmed all 47 explicit
+regression cases passed and supplied live server logs showing the session
+manager starting and processing tool discovery and invocation requests
+for the two client workflows. The supplied excerpt contains no exceptions.
+Stateless session termination messages are expected. Individual client
+PASS lines were not transcribed; the live result is owner-confirmed. Exact-head Source Review CI (49110560873) and Private History
 Secret Audit (49110560857) both passed. This evidence-only update
 requires refreshed repository checks. External ChatGPT OAuth
 compatibility and production authorization remain unverified.
