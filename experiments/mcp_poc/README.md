@@ -402,5 +402,53 @@ Recheck port availability before launch. Keep the tunnel stopped until
 the dedicated route points to the corrected port and verify that the
 stopped origin produces a tunnel connection error before enabling it.
 The 92-case suite previously passed on the PR #37 implementation;
-verification of this port correction is pending. Network tests use
+the owner subsequently verified 92/92 cases in 19.67 seconds, with one
+known deprecation warning and no failures. PR #38 merged at
+`7226f5cd32cf543ff408a51479ece4d6f6960a99`; both post-merge checks passed. Network tests use
 ephemeral loopback ports and are independent of the launcher default.
+
+### Live edge verification and ChatGPT locale compatibility (PR #39 candidate)
+
+On 13 December 2026, the owner configured a dedicated Cloudflare Tunnel
+and hostname, a scoped static edge-header overwrite and cache bypass.
+The previous port returned an unexpected-path HTTP 400 from an existing
+local Okta Verify listener; after correcting the route to 18769 the
+owner observed the expected Cloudflare 502 with the origin stopped.
+The owner subsequently supplied live HTTPS results from the synthetic
+origin: OAuth metadata 200, protected resource metadata 200,
+unauthenticated MCP 401 with resource metadata challenge, and direct
+loopback request without edge authentication 403. Metadata advertised
+S256, the configured public client auth method, and the correct resource.
+Responses included no-store. These observations are owner-reported;
+the header-overwrite spoof test, complete edge logging review, and
+final repeat advisory audit results have not been supplied.
+
+The actual ChatGPT Plus custom-plugin UI exposed user-defined OAuth
+client registration, a callback-specific HTTPS URI, optional secret,
+token auth method none, manual endpoints, PKCE and scope configuration.
+The owner confirmed the copied callback matched the existing validator.
+Automatic discovery failed in the open configuration dialog; manual
+metadata entry was used. The first browser authorization request
+returned invalid_request. The owner reported its nine parameter names:
+response_type, client_id, redirect_uri, scope, code_challenge,
+code_challenge_method, resource, state, ui_locales. The previous
+allowlist accepted exactly the first eight.
+
+This increment permits one optional bounded locale preference
+(ui_locales, up to 128 characters, space-separated language-tag-shaped
+values). It does not localize the synthetic UI or change identity,
+workspace, scopes, callback, PKCE, state or resource enforcement.
+Duplicates and other unknown parameters remain rejected; the full
+request remains bound to login and consent. Eight new regression
+cases cover a complete read-only flow, invalid/duplicate/unknown
+extensions, missing resource and locale tampering. Test locale
+values are synthetic examples, not captured user values.
+
+Expected expanded suite: 100 cases (92 prior + 8 new), pending local
+execution. Stop the experimental origin before changing branches.
+Repeat the dependency audit and live security checks before retrying
+with a fresh ChatGPT authorization request. Keep the same exact
+registered callback if the dialog is unchanged; a new registration
+may generate a new callback. Do not persist actual callback IDs,
+login codes, tokens or edge credentials in repository evidence.
+Successful ChatGPT token exchange and tool execution remain unverified.
