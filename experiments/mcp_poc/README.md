@@ -284,7 +284,11 @@ $oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
 & $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py check_external_oauth.py -v
 ```
 
-Expected 76 cases (47 prior + 29 new); results pending local execution.
+Owner-reported local verification at PR #36 implementation head
+`87c2dec709da1ae637a8073747d01b97a7eb8503`: 76/76 cases passed (47 prior + 29 new) in 5.36 seconds,
+with one previously observed Starlette TestClient dependency deprecation
+warning and no failures. This is simulated HTTPS verification, not a live
+TLS or ChatGPT connection. A dependency advisory audit remains pending.
 The new tests exercise simulated HTTPS, three predefined client methods,
 secure cookies, matching metadata, authentication challenges, tool scopes,
 workspace isolation, revocation, origin/path/method/size rejection,
