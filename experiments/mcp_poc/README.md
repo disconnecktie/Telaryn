@@ -513,8 +513,10 @@ Four additional regression cases (110 total expected) cover explicit
 null-origin rejection for both forms, a full read-only flow verifying
 the narrow response policy, and Flask policy consistency. Existing
 tests are HTTPX/Flask based and cannot establish real browser Origin
-generation. Owner must rerun the suite and retry a fresh browser
-authorization. No new dependencies, credentials, production changes
+generation. Owner-reported local verification at PR #41 implementation head
+`343accd3c8121b11bfaec3e96b3e8186fe3687af`: all 110 cases passed (106 prior + four new).
+Execution duration and warning summary were not supplied. A fresh
+browser authorization retry remains pending. No new dependencies, credentials, production changes
 or Cloudflare configuration changes are introduced.
 
 References:
