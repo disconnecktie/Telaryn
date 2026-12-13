@@ -1,9 +1,4 @@
-"""Test-only Authlib OAuth authorization-code experiment.
-
-No runnable listener, real login, real credentials, or production integration.
-Flask's test client supplies synthetic authenticated sessions; the existing MCP
-ASGI test client exercises the resource server with issued opaque tokens.
-"""
+"""Isolated Authlib OAuth experiment; synthetic identities and grants only."""
 from dataclasses import dataclass, replace
 from secrets import compare_digest, token_urlsafe
 from time import time
@@ -12,7 +7,10 @@ from authlib.integrations.flask_oauth2 import AuthorizationServer
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin, ClientMixin, OAuth2Error
 from authlib.oauth2.rfc6749.grants import AuthorizationCodeGrant
 from authlib.oauth2.rfc7636 import CodeChallenge
-from flask import Flask, jsonify, request, session
+from flask import Flask, jsonify, redirect, render_template_string, request, session
+from urllib.parse import urlencode
+
+from authlib.oauth2.rfc7009 import RevocationEndpoint
 
 from auth_server import ALL, RESOURCE, WRITE, Store, digest
 
@@ -42,7 +40,7 @@ class Client(ClientMixin):
         return False
 
     def check_endpoint_auth_method(self, method, endpoint):
-        return endpoint == "token" and method == "none"
+        return endpoint in {"token", "revocation"} and method == "none"
 
     def check_response_type(self, response_type):
         return response_type == "code"
@@ -76,8 +74,12 @@ class Code(AuthorizationCodeMixin):
         return self.scope
 
 
-def build_authorization_app(store: Store):
-    """Return a test app; caller must supply an isolated synthetic store."""
+def build_authorization_app(store: Store, *, login_hashes=None):
+    """Optional browser mode accepts process-local synthetic login codes."""
+    browser_mode = login_hashes is not None
+    if browser_mode and (set(login_hashes) != set(store.users)
+                         or len(set(login_hashes.values())) != len(login_hashes)):
+        raise ValueError("Distinct synthetic login credentials required.")
     app = Flask(__name__)
     app.config.update(
         SECRET_KEY=token_urlsafe(32),
@@ -89,7 +91,12 @@ def build_authorization_app(store: Store):
         OAUTH2_TOKEN_EXPIRES_IN={"authorization_code": TOKEN_TTL},
         OAUTH2_REFRESH_TOKEN_GENERATOR=False,
     )
+    if browser_mode:
+        app.config.update(SESSION_COOKIE_NAME="telaryn_synthetic_oauth",
+                          SESSION_COOKIE_PATH="/authorize",
+                          PERMANENT_SESSION_LIFETIME=900)
     client = Client()
+    failed_logins = 0
     codes: dict[str, Code] = {}
     consumed: dict[str, str] = {}
     pending_consents: dict[str, dict] = {}
@@ -154,16 +161,103 @@ def build_authorization_app(store: Store):
 
     server.register_grant(Grant, [CodeChallenge(required=True)])
 
+    @dataclass(frozen=True)
+    class Revocable:
+        key: str
+        client_id: str
+
+        def check_client(self, oauth_client):
+            return self.client_id == oauth_client.get_client_id()
+
+    class Revoke(RevocationEndpoint):
+        CLIENT_AUTH_METHODS = ["none"]
+
+        def query_token(self, raw, hint):
+            key = digest(raw)
+            grant = store.grants.get(key)
+            return Revocable(key, grant.client) if grant else None
+
+        def revoke_token(self, token, oauth_request):
+            grant = store.grants[token.key]
+            store.grants[token.key] = replace(grant, revoked=True)
+
+    server.register_endpoint(Revoke)
+
+    @app.post("/revoke")
+    def revoke():
+        if (request.args or request.mimetype != "application/x-www-form-urlencoded"
+                or not {"client_id", "token"} <= set(request.form)
+                or set(request.form) - {"client_id", "token", "token_type_hint"}
+                or any(len(request.form.getlist(k)) != 1 for k in request.form)):
+            return error("invalid_request")
+        with store.lock:
+            return server.create_endpoint_response("revocation")
+
+    @app.before_request
+    def local_bounds():
+        if len(request.query_string) > 2048:
+            return error("invalid_request")
+
+    @app.route("/authorize/login", methods=["GET", "POST"])
+    def login():
+        nonlocal failed_logins
+        if not browser_mode:
+            return error("not_found", 404)
+        with store.lock:
+            if request.method == "GET":
+                if not session.get("login_query"):
+                    return error("invalid_request")
+                nonce = token_urlsafe(32)
+                session["login_nonce"] = nonce
+                return render_template_string(
+                    """<!doctype html><html lang="en"><meta charset="utf-8">
+                    <title>Telaryn synthetic sign in</title>
+                    <h1>Telaryn synthetic OAuth</h1>
+                    <p>Local experiment only. Never enter your real Telaryn credentials.</p>
+                    <form method="post">
+                    <input type="hidden" name="nonce" value="{{ nonce }}">
+                    <p><label>User <select name="user"><option>user-a</option>
+                    <option>user-b</option></select></label></p>
+                    <p><label>Temporary login code <input name="password" type="password"
+                    required autocomplete="off"></label></p>
+                    <button type="submit">Sign in</button></form></html>""", nonce=nonce)
+            form = request.form
+            nonce = session.pop("login_nonce", "")
+            pending = session.pop("login_query", None)
+            if (not pending or not nonce or set(form) != {"nonce", "user", "password"}
+                    or any(len(form.getlist(k)) != 1 for k in form)
+                    or not compare_digest(nonce.encode(), form["nonce"].encode())):
+                return error("invalid_login", 400)
+            if failed_logins >= 8:
+                return error("login_limit_reached", 429)
+            user = form["user"]
+            expected = login_hashes.get(user)
+            if (not expected or not store.users.get(user)
+                    or not compare_digest(expected, digest(form["password"]))):
+                failed_logins += 1
+                return error("invalid_login", 401)
+            session.clear()
+            session["synthetic_user"] = user
+            session.permanent = True
+            return redirect("/authorize?" + urlencode(pending), code=303)
+
+
     @app.after_request
     def no_cache(response):
         response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; form-action 'self' http://127.0.0.1:8768; "
+            "frame-ancestors 'none'; base-uri 'none'")
+        response.headers["X-Content-Type-Options"] = "nosniff"
         return response
 
     @app.get("/.well-known/oauth-authorization-server")
     def metadata():
         return jsonify(issuer=ISSUER, authorization_endpoint=ISSUER + "authorize",
                        token_endpoint=ISSUER + "token",
+                       revocation_endpoint=ISSUER + "revoke",
+                       revocation_endpoint_auth_methods_supported=["none"],
                        response_types_supported=["code"],
                        grant_types_supported=["authorization_code"],
                        code_challenge_methods_supported=["S256"],
@@ -175,12 +269,9 @@ def build_authorization_app(store: Store):
 
     @app.route("/authorize", methods=["GET", "POST"])
     def authorize():
-        # No login route by design: tests establish this session explicitly.
-        # The caller cannot choose the authenticated identity via HTTP parameters.
+        # Test fixtures may inject a session; browser mode requires a temporary login.
         user = session.get("synthetic_user")
         with store.lock:
-            if not store.users.get(user):
-                return error("authentication_required", 401)
             args = request.args
             if (set(args) != {"response_type", "client_id", "redirect_uri", "scope",
                               "state", "code_challenge", "code_challenge_method", "resource"}
@@ -197,6 +288,12 @@ def build_authorization_app(store: Store):
                 grant = server.get_consent_grant(end_user=user)
             except OAuth2Error as exc:
                 return error(exc.error)
+            if not store.users.get(user):
+                if browser_mode and request.method == "GET":
+                    session.clear()
+                    session["login_query"] = args.to_dict()
+                    return redirect("/authorize/login", code=303)
+                return error("authentication_required", 401)
             scopes = grant.request.scope.split()
             workspaces = sorted(w for u, w in store.members
                                 if u == user and allowed(Consent(user, w), scopes))
@@ -210,6 +307,23 @@ def build_authorization_app(store: Store):
                 pending_consents[digest(nonce)] = {"nonce": nonce, "params": args.to_dict(),
                                                    "user": user, "expires": time() + CODE_TTL}
                 session["consent"] = nonce
+                if browser_mode:
+                    return render_template_string(
+                        """<!doctype html><html lang="en"><meta charset="utf-8">
+                        <title>Authorize Telaryn synthetic connector</title>
+                        <h1>Authorize local synthetic connector</h1>
+                        <p>Signed in as {{ user }}. Client: {{ client }}.</p>
+                        <p>Requested permissions: {{ scopes | join(", ") }}</p>
+                        <form method="post">
+                        <input type="hidden" name="consent_nonce" value="{{ nonce }}">
+                        <p><label>Workspace <select name="workspace">
+                        {% for w in workspaces %}<option>{{ w }}</option>{% endfor %}
+                        {% if not workspaces %}<option value="">No eligible workspace</option>{% endif %}
+                        </select></label></p>
+                        <button name="decision" value="approve" {% if not workspaces %}disabled{% endif %}>Approve</button>
+                        <button name="decision" value="deny">Deny</button></form></html>""",
+                        user=user, client=CLIENT_ID, scopes=scopes, nonce=nonce,
+                        workspaces=workspaces)
                 return jsonify(user=user, workspaces=workspaces, scopes=scopes,
                                consent_nonce=nonce)
             nonce = session.pop("consent", None)
