@@ -115,6 +115,13 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
     codes: dict[str, Code] = {}
     consumed: dict[str, str] = {}
     pending_consents: dict[str, dict] = {}
+    pending_logins: dict[str, dict] = {}
+    authenticated: dict[str, dict] = {}
+
+    def prune(table):
+        for key in list(table):
+            if table[key]["expires"] <= time():
+                del table[key]
     app.extensions["synthetic_oauth_codes"] = codes
 
     def allowed(consent, scopes):
@@ -236,6 +243,12 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
                 if not session.get("login_query"):
                     return error("invalid_request")
                 nonce = token_urlsafe(32)
+                if external is not None:
+                    prune(pending_logins)
+                    if len(pending_logins) >= CAPACITY:
+                        return error("temporarily_unavailable", 503)
+                    pending_logins[digest(nonce)] = {
+                        "query": session["login_query"], "expires": time() + CODE_TTL}
                 session["login_nonce"] = nonce
                 return render_template_string(
                     """<!doctype html><html lang="en"><meta charset="utf-8">
@@ -252,6 +265,11 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
             form = request.form
             nonce = session.pop("login_nonce", "")
             pending = session.pop("login_query", None)
+            if external is not None:
+                record = pending_logins.pop(digest(nonce), None)
+                if (not record or record["expires"] <= time()
+                        or record["query"] != pending):
+                    return error("invalid_login", 400)
             if (not pending or not nonce or set(form) != {"nonce", "user", "password"}
                     or any(len(form.getlist(k)) != 1 for k in form)
                     or not compare_digest(nonce.encode(), form["nonce"].encode())):
@@ -267,6 +285,15 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
             session.clear()
             session["synthetic_user"] = user
             session["login_request"] = digest(urlencode(sorted(pending.items())))
+            if external is not None:
+                prune(authenticated)
+                if len(authenticated) >= CAPACITY:
+                    return error("temporarily_unavailable", 503)
+                handle = token_urlsafe(32)
+                authenticated[digest(handle)] = {
+                    "user": user, "request": session["login_request"],
+                    "expires": time() + CODE_TTL}
+                session["login_handle"] = handle
             session.permanent = True
             return redirect("/authorize?" + urlencode(pending), code=303)
 
@@ -319,6 +346,13 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
                 return error(exc.error)
             fresh_login = (not browser_mode or session.get("login_request") ==
                            digest(urlencode(sorted(args.items()))))
+            if external is not None:
+                handle = session.get("login_handle", "")
+                record = authenticated.get(digest(handle))
+                fresh_login = (fresh_login and record is not None
+                               and record["expires"] > time()
+                               and record["user"] == user
+                               and record["request"] == session.get("login_request"))
             if not store.users.get(user) or not fresh_login:
                 if browser_mode and request.method == "GET":
                     session.clear()
@@ -357,6 +391,8 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
                         workspaces=workspaces)
                 return jsonify(user=user, workspaces=workspaces, scopes=scopes,
                                consent_nonce=nonce)
+            if external is not None:
+                authenticated.pop(digest(session.pop("login_handle", "")), None)
             nonce = session.pop("consent", None)
             pending = pending_consents.pop(digest(nonce), None) if nonce else None
             form = request.form
