@@ -226,3 +226,70 @@ def test_consumed_login_cookie_cannot_issue_second_code():
         http.cookies.set("telaryn_synthetic_oauth", cookie)
         assert approve(http, query, page, "alpha").status_code == 401
         assert not store.grants
+
+
+def test_chatgpt_locale_hint_full_readonly_flow():
+    config, store, app, passwords, secret = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        verifier, query = query_for(config, {READ, PROJECT_READ})
+        query["ui_locales"] = "en-US en"
+        page = login(http, config, passwords, "user-b", query)
+        response = approve(http, query, page, "bravo")
+        assert response.status_code == 302
+        callback = urlsplit(response.headers["location"])
+        assert callback._replace(query="", fragment="").geturl() == config.callback
+        data = parse_qs(callback.query)
+        assert data["state"] == [query["state"]]
+        token = exchange(http, config, secret, verifier, data["code"][0])
+        assert token.status_code == 200, token.text
+        body = token.json()
+        assert set(body["scope"].split()) == {READ, PROJECT_READ}
+        assert body["resource"] == config.resource
+        assert "ui_locales" not in body
+        mcp = MCPClient(http, body["access_token"]).connect()
+        assert mcp.call("telaryn_whoami")["workspace"] == "bravo"
+        assert mcp.call("telaryn_get_ticket", {"reference": "TKT-001"})["title"] == "bravo ticket"
+        mcp.call("telaryn_create_ticket", {
+            "project_reference": "PRJ-001", "title": "synthetic",
+            "idempotency_key": "locale-denied"}, error=True)
+
+
+@pytest.mark.parametrize("extras", [
+    [("ui_locales", "")],
+    [("ui_locales", "en-US\ninvalid")],
+    [("ui_locales", "en " * 43 + "en")],
+    [("ui_locales", "en"), ("ui_locales", "fr")],
+    [("ui_locales", "en"), ("workspace", "bravo")],
+])
+def test_chatgpt_locale_hint_rejects_invalid_or_unknown_fields(extras):
+    config, store, app, _, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, ALL)
+        response = http.get("/authorize", params=list(query.items()) + extras)
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_request"
+        assert "location" not in response.headers
+        assert not store.grants
+
+
+def test_chatgpt_locale_hint_does_not_replace_required_resource():
+    config, store, app, _, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, ALL)
+        query["ui_locales"] = "en-US"
+        del query["resource"]
+        response = http.get("/authorize", params=query)
+        assert response.status_code == 400
+        assert not store.grants
+
+
+def test_chatgpt_locale_hint_remains_bound_to_login_and_consent():
+    config, store, app, passwords, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, ALL)
+        query["ui_locales"] = "en-US"
+        page = login(http, config, passwords, "user-a", query)
+        changed = dict(query, ui_locales="fr")
+        response = approve(http, changed, page, "alpha")
+        assert response.status_code == 401
+        assert not store.grants

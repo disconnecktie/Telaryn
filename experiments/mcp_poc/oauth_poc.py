@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 from secrets import compare_digest, token_urlsafe
 from time import time
+import re
 
 from authlib.integrations.flask_oauth2 import AuthorizationServer
 from authlib.oauth2.rfc6749 import AuthorizationCodeMixin, ClientMixin, OAuth2Error
@@ -329,9 +330,19 @@ def build_authorization_app(store: Store, *, login_hashes=None, external=None):
         user = session.get("synthetic_user")
         with store.lock:
             args = request.args
-            if (set(args) != {"response_type", "client_id", "redirect_uri", "scope",
-                              "state", "code_challenge", "code_challenge_method", "resource"}
+            required = {"response_type", "client_id", "redirect_uri", "scope",
+                        "state", "code_challenge", "code_challenge_method", "resource"}
+            # ChatGPT includes the optional OIDC language preference on its
+            # OAuth request. Accept only this known extension; it cannot
+            # affect identity, workspace, permission or token issuance.
+            if (not required <= set(args) <= required | {"ui_locales"}
                     or any(len(args.getlist(k)) != 1 for k in args)
+                    or ("ui_locales" in args and (
+                        len(args["ui_locales"]) > 128
+                        or not re.fullmatch(
+                            r"[A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*"
+                            r"(?: [A-Za-z]{1,8}(?:-[A-Za-z0-9]{1,8})*)*",
+                            args["ui_locales"])))
                     or not args.get("state") or not args.get("code_challenge")
                     or args.get("code_challenge_method") != "S256"
                     or args.get("redirect_uri") != callback
