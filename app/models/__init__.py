@@ -5,6 +5,7 @@ from app.models.access_request import AccessRequest, AccessRequestEvent, AccessR
 from app.models.account_admin_event import AccountAdminEvent
 from app.models.feedback import FeedbackAdminEvent, FeedbackSubmission
 from app.models.auth_session import AuthSession
+from app.models.mcp_grant import MCPGrant
 from app.models.project import Project
 from app.models.project_ai_policy_event import ProjectAIPolicyEvent
 from app.models.project_lifecycle_event import ProjectLifecycleEvent
@@ -37,6 +38,7 @@ __all__ = [
     "AccessRequestLimit",
     "AcceptanceCriterion",
     "AuthSession",
+    "MCPGrant",
     "Project",
     "ProjectAIPolicyEvent",
     "ProjectLifecycleEvent",
