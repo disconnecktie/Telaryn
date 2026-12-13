@@ -254,11 +254,11 @@ class StrictMCP(FastMCP):
         return await super().call_tool(name, arguments)
 
 
-def build_server(store: Store):
+def build_server(store: Store, *, issuer: str = ISSUER):
     mcp = StrictMCP("Telaryn synthetic authorization POC", host="127.0.0.1", port=8766,
                     stateless_http=True, json_response=True, max_request_body_size=16384,
                     token_verifier=Verifier(store),
-                    auth=AuthSettings(issuer_url=AnyHttpUrl(ISSUER),
+                    auth=AuthSettings(issuer_url=AnyHttpUrl(issuer),
                                       resource_server_url=AnyHttpUrl(RESOURCE),
                                       required_scopes=[], validate_token_resource=True))
 
