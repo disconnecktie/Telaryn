@@ -46,7 +46,7 @@ def login(http, config, password, user, query):
     page = http.get(response.headers["location"])
     assert page.status_code == 200
     cookie = page.headers["set-cookie"].lower()
-    assert "secure" in cookie and "httponly" in cookie and "samesite=strict" in cookie
+    assert "secure" in cookie and "httponly" in cookie and "samesite=lax" in cookie
     assert "domain=" not in cookie
     result = http.post("/authorize/login", headers={"Origin": ORIGIN},
                        data={"nonce": field(page, "nonce"), "user": user,
@@ -292,4 +292,64 @@ def test_chatgpt_locale_hint_remains_bound_to_login_and_consent():
         changed = dict(query, ui_locales="fr")
         response = approve(http, changed, page, "alpha")
         assert response.status_code == 401
+        assert not store.grants
+
+
+def test_external_initial_redirect_sets_scoped_lax_cookie():
+    config, store, app, _, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, {READ, PROJECT_READ})
+        response = http.get("/authorize", params=query,
+                            headers={"Sec-Fetch-Site": "cross-site",
+                                     "Sec-Fetch-Mode": "navigate"})
+        assert response.status_code == 303
+        assert response.headers["location"] == "/authorize/login"
+        cookie = response.headers["set-cookie"].lower()
+        assert "samesite=lax" in cookie
+        assert "secure" in cookie and "httponly" in cookie
+        assert "path=/authorize" in cookie and "domain=" not in cookie
+        assert response.headers["cache-control"] == "no-store"
+        # HTTPX does not implement browser SameSite enforcement. This checks
+        # the emitted cookie and redirect/session contract, not browser policy.
+        page = http.get(response.headers["location"])
+        assert page.status_code == 200
+        assert "Temporary login code" in page.text
+        assert not store.grants
+
+
+def test_external_login_without_session_is_rejected():
+    config, store, app, _, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        response = http.get("/authorize/login")
+        assert response.status_code == 400
+        assert response.json()["error"] == "invalid_request"
+        assert not store.grants
+
+
+@pytest.mark.parametrize("origin", [None, "https://foreign.invalid"])
+def test_lax_cookie_does_not_allow_cross_origin_login(origin):
+    config, store, app, passwords, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, {READ, PROJECT_READ})
+        start = http.get("/authorize", params=query)
+        page = http.get(start.headers["location"])
+        headers = {"Origin": origin} if origin else {}
+        response = http.post("/authorize/login", headers=headers,
+                             data={"nonce": field(page, "nonce"), "user": "user-b",
+                                   "password": passwords["user-b"]})
+        assert response.status_code == 403
+        assert not store.grants
+
+
+@pytest.mark.parametrize("origin", [None, "https://foreign.invalid"])
+def test_lax_cookie_does_not_allow_cross_origin_consent(origin):
+    config, store, app, passwords, _ = setup()
+    with TestClient(app, base_url=ISSUER, follow_redirects=False) as http:
+        _, query = query_for(config, {READ, PROJECT_READ})
+        page = login(http, config, passwords, "user-b", query)
+        headers = {"Origin": origin} if origin else {}
+        response = http.post("/authorize", params=query, headers=headers,
+                             data={"consent_nonce": field(page, "consent_nonce"),
+                                   "workspace": "bravo", "decision": "approve"})
+        assert response.status_code == 403
         assert not store.grants
