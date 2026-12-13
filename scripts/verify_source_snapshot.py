@@ -49,6 +49,8 @@ ALLOWED_MCP_POC = {
     "experiments/mcp_poc/check_live_oauth.py",
     "experiments/mcp_poc/external_oauth_poc.py",
     "experiments/mcp_poc/check_external_oauth.py",
+    "experiments/mcp_poc/external_oauth_server.py",
+    "experiments/mcp_poc/check_external_socket.py",
 }
 
 SENSITIVE_PATTERNS = {
