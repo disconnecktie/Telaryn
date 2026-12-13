@@ -491,3 +491,36 @@ Stop the origin before updating code. Retry fresh authorization with
 the same plugin and exact callback; clear only the experimental
 hostname's stale session cookie if needed. The actual browser handoff,
 token exchange and authenticated ChatGPT tool execution remain open.
+
+### Browser form Origin compatibility (PR #41 candidate)
+
+PR #40 merged at `47b1e16d2dc269041f5d87a07813a0c42841c882`.
+Owner reported reaching the synthetic login flow after the cookie
+change, followed by invalid_origin. DevTools confirmed the failing
+request carried Origin: null. Both Flask and the ASGI gate previously
+forced Referrer-Policy: no-referrer. Browser documentation describes
+null Origin on ordinary form POSTs under that policy.
+
+Apply strict-origin only to successful GET HTML login and consent
+documents in external mode, at both response-header layers. This
+permits origin-only referrers without paths or query parameters.
+Keep no-referrer on redirects, metadata, errors and API responses.
+Do not accept null, absent or foreign origins for login or consent
+POSTs. Exact origin, nonce, workspace, scopes, PKCE and resource
+binding remain required.
+
+Four additional regression cases (110 total expected) cover explicit
+null-origin rejection for both forms, a full read-only flow verifying
+the narrow response policy, and Flask policy consistency. Existing
+tests are HTTPX/Flask based and cannot establish real browser Origin
+generation. Owner must rerun the suite and retry a fresh browser
+authorization. No new dependencies, credentials, production changes
+or Cloudflare configuration changes are introduced.
+
+References:
+- https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy
+- https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Origin
+
+Actual ChatGPT token exchange and tool invocation remain unverified.
+A future browser-driven regression suite should cover the full
+cross-site redirect, cookie, form submission and callback sequence.
