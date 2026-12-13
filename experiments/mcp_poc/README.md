@@ -116,7 +116,7 @@ Both credentials expire after 15 minutes; stop the server to discard all state.
 The Alpha token is read/write; Bravo is read-only. Automated tests additionally
 exercise a separate Bravo grant for the same user as Alpha. Five launcher
 regression cases were added after the initial ten passing tests; rerun all
-15 cases before merge. No hidden console input is required.
+15 cases after implementation changes. No hidden console input is required.
 
 Tool definitions are discoverable after authentication; each invocation
 independently validates its grant, role, scope and workspace. No user or
@@ -136,6 +136,38 @@ discover them. Owner-reported Windows verification at the PR #31 implementation 
 (Python 3.12.0, pytest 9.2.0); one existing Starlette TestClient dependency
 deprecation warning. Source Review CI (49062514614) and Private History
 Secret Audit (49062514573) both passed at that head. These results verify
-the isolated synthetic experiment only. This documentation-only change
-requires fresh exact-head repository checks; live authenticated Inspector
-verification and actual OAuth client compatibility remain unverified.
+the isolated synthetic experiment only. Actual OAuth client compatibility remains unverified.
+
+
+### Final synthetic authorization verification (13 December 2026)
+
+Owner-reported local regression run after launcher changes: 15/15 tests
+passed in 2.42 seconds (Windows, Python 3.12.0, pytest 9.2.0), with the
+same Starlette TestClient dependency deprecation warning and no failures.
+PR #31 was squash-merged at `6b7af61310cb62a335076ac6447e07b810427df9`.
+Both pre-merge workflows passed at `026c612a75c161c49d5e4e1bd64e6ae4a07bba4a`
+(Source Review CI 49064572259; Private History Secret Audit 49064572271).
+Both post-merge workflows passed (49066036687 and 49066036697).
+
+Independent live loopback HTTP verification, using PowerShell rather than
+Inspector's automatic OAuth discovery, established:
+
+- Startup with two temporary synthetic bearer credentials and successful
+  authenticated MCP initialization with protocol version 2025-03-26.
+- Alpha identity: user-a, alpha, projects:read, tickets:read, tickets:write.
+  Listing returned only eligible Alpha records (ordinary and archived),
+  not the private tickets or private-project tickets.
+- Bravo identity: user-b, bravo, projects:read, tickets:read.
+  Owner confirmed the Bravo ticket retrieval; full Bravo listing was not
+  transcribed. The automated suite verifies complete listing isolation.
+- Bravo create attempt returned isError=true and Insufficient permission.
+- Initial Inspector attempt returned HTTP 401 and attempted issuer discovery;
+  the synthetic issuer is intentionally nonexistent. Direct HTTP with the
+  correct credential succeeded. Inspector-specific authenticated linking
+  has not been verified.
+
+No real Telaryn data, credentials, OAuth provider, remote exposure or
+production access was involved. ST-010 and ST-006 remain in progress;
+AC-014 through AC-021 require authoritative application implementation
+and verification. The next gate is OAuth provider feasibility and a
+separate standards-compliant synthetic authorization flow.
