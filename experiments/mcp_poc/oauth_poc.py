@@ -16,7 +16,7 @@ from flask import Flask, jsonify, request, session
 
 from auth_server import ALL, RESOURCE, WRITE, Store, digest
 
-ISSUER = "http://127.0.0.1:8767"
+ISSUER = "http://127.0.0.1:8767/"
 CLIENT_ID = "synthetic-local-client"
 CALLBACK = "http://127.0.0.1:8768/callback"
 CODE_TTL = 120
@@ -162,8 +162,8 @@ def build_authorization_app(store: Store):
 
     @app.get("/.well-known/oauth-authorization-server")
     def metadata():
-        return jsonify(issuer=ISSUER, authorization_endpoint=ISSUER + "/authorize",
-                       token_endpoint=ISSUER + "/token",
+        return jsonify(issuer=ISSUER, authorization_endpoint=ISSUER + "authorize",
+                       token_endpoint=ISSUER + "token",
                        response_types_supported=["code"],
                        grant_types_supported=["authorization_code"],
                        code_challenge_methods_supported=["S256"],
