@@ -118,4 +118,11 @@ production authorization criteria are claimed verified by these tests.
 The original unauthenticated POC remains unchanged and loopback-only.
 Review the exact two new source paths; no broad allowlist exception.
 Run both explicit test modules locally; ordinary root pytest does not
-discover them. Results are pending owner execution and review.
+discover them. Owner-reported Windows verification at the PR #31 implementation head
+`7cb545e03fb3dac5e910e751aca26cf583c13030`: all 10 tests passed in 3.38s
+(Python 3.12.0, pytest 9.2.0); one existing Starlette TestClient dependency
+deprecation warning. Source Review CI (49062514614) and Private History
+Secret Audit (49062514573) both passed at that head. These results verify
+the isolated synthetic experiment only. This documentation-only change
+requires fresh exact-head repository checks; live authenticated Inspector
+verification and actual OAuth client compatibility remain unverified.
