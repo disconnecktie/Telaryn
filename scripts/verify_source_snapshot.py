@@ -39,6 +39,8 @@ ALLOWED_MCP_POC = {
     "experiments/mcp_poc/check_mcp.py",
     "experiments/mcp_poc/requirements.txt",
     "experiments/mcp_poc/server.py",
+    "experiments/mcp_poc/auth_server.py",
+    "experiments/mcp_poc/check_auth_mcp.py",
 }
 
 SENSITIVE_PATTERNS = {
