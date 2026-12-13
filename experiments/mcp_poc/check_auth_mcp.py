@@ -6,7 +6,7 @@ from itertools import count
 import pytest
 from starlette.testclient import TestClient
 
-from auth_server import ALL, PROJECT_READ, READ, Store, build_server
+from auth_server import ALL, PROJECT_READ, READ, Store, build_server, store_from_environment
 
 URL = "http://127.0.0.1:8766"
 INIT = {"protocolVersion": "2025-03-26", "capabilities": {},
@@ -201,3 +201,42 @@ def test_concurrent_retry_creates_once(env):
     assert results[0]["ticket"] == results[1]["ticket"]
     tickets = a.call("telaryn_list_tickets")["tickets"]
     assert sum(t["title"] == args["title"] for t in tickets) == 1
+
+
+def test_manual_launcher_environment(monkeypatch):
+    import os
+    from secrets import token_urlsafe
+
+    alpha, bravo = token_urlsafe(32), token_urlsafe(32)
+    monkeypatch.setenv("TELARYN_POC_ALPHA_TOKEN", alpha)
+    monkeypatch.setenv("TELARYN_POC_BRAVO_TOKEN", bravo)
+    store = store_from_environment()
+    assert "TELARYN_POC_ALPHA_TOKEN" not in os.environ
+    assert "TELARYN_POC_BRAVO_TOKEN" not in os.environ
+    with store.lock:
+        a = store.validate(alpha)
+        b = store.validate(bravo)
+        assert (a.user, a.workspace, a.scopes) == ("user-a", "alpha", ALL)
+        assert (b.user, b.workspace, b.scopes) == ("user-b", "bravo", {READ, PROJECT_READ})
+
+
+@pytest.mark.parametrize("mode", ["missing", "short", "duplicate", "whitespace"])
+def test_manual_launcher_rejects_invalid_environment(monkeypatch, mode):
+    import os
+    from secrets import token_urlsafe
+
+    alpha, bravo = token_urlsafe(32), token_urlsafe(32)
+    monkeypatch.setenv("TELARYN_POC_ALPHA_TOKEN", alpha)
+    monkeypatch.setenv("TELARYN_POC_BRAVO_TOKEN", bravo)
+    if mode == "missing":
+        monkeypatch.delenv("TELARYN_POC_ALPHA_TOKEN")
+    elif mode == "short":
+        monkeypatch.setenv("TELARYN_POC_ALPHA_TOKEN", "short")
+    elif mode == "duplicate":
+        monkeypatch.setenv("TELARYN_POC_BRAVO_TOKEN", alpha)
+    else:
+        monkeypatch.setenv("TELARYN_POC_ALPHA_TOKEN", alpha + " ")
+    with pytest.raises(ValueError, match="distinct random URL-safe"):
+        store_from_environment()
+    assert "TELARYN_POC_ALPHA_TOKEN" not in os.environ
+    assert "TELARYN_POC_BRAVO_TOKEN" not in os.environ
