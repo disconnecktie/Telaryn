@@ -199,6 +199,44 @@ sessions by authorization context and recheck policy before disclosure.
    only after approval design and transactional tests. Require exact-head CI,
    security review and owner approval before production deployment.
 
+### Client compatibility review — 2026-12-12
+
+The current OpenAI plugin authentication documentation describes OAuth 2.1
+with authorization code + PKCE S256, protected resource discovery, issuer
+metadata, and resource-bound tokens. Prefer CIMD where supported; evaluate
+pre-registration as a controlled alternative for the initial test and DCR
+only when required. Register the exact redirect URI shown in the actual
+ChatGPT connection management UI, not a guessed static callback. Advertise
+issuer-response support only if implemented for both successful and failed
+authorization responses. Validate issuer, audience/resource, token lifetime,
+scope and current local grant state. Use established OAuth libraries/provider
+primitives and SDK token verification interfaces.
+
+For tool-level linking, advertise per-tool OAuth security schemes and return
+the documented authentication challenge metadata when applicable. Distinguish
+HTTP-level 401 discovery from tool-level linking challenges; verify the chosen
+custom-server connection mode with an actual client. No anonymous work-data
+tools. The installed local SDK v1.30.0 is only a verified POC baseline; evaluate
+the current maintained SDK and dependency/security compatibility before remote
+deployment.
+
+For multi-account support, consider an authenticated profile tool whose opaque
+stable identifier distinguishes a Telaryn user/workspace pair, without
+disclosing unrelated memberships or relying on an email address as identity.
+The actual authorization grant remains the authority; a profile ID, tool
+argument, conversation, or transport session ID cannot select a workspace.
+
+First implementation increment (after design review): an isolated loopback-only
+synthetic resource-server experiment with locally generated short-lived test
+bearer credentials, two users and two workspaces, scoped tool calls, explicit
+grant revocation, and membership change tests. This increment is not an OAuth
+authorization server and does not establish browser consent, provider selection,
+or ChatGPT authentication compatibility. Do not expose it remotely. Keep the
+existing verified unauthenticated POC separate; avoid changes to production
+auth, database schema, or runtime dependencies until the reviewed design calls
+for them. Follow with a real standards-compliant OAuth test using a reviewed
+provider, then external HTTPS synthetic verification.
+
 ### References and traceability
 
 - OpenAI plugin authentication: https://developers.openai.com/plugins/build/auth
