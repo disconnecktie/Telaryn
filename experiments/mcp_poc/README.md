@@ -454,3 +454,38 @@ registered callback if the dialog is unchanged; a new registration
 may generate a new callback. Do not persist actual callback IDs,
 login codes, tokens or edge credentials in repository evidence.
 Successful ChatGPT token exchange and tool execution remain unverified.
+
+### Browser session handoff compatibility (PR #40 candidate)
+
+PR #39 merged at `bbb2780455d98617e25ce55b3a73a5e22372e208`; both
+post-merge workflows passed. Owner confirmed local baseline and the
+ui_locales fix. A fresh ChatGPT authorization attempt reached
+/authorize/login but returned invalid_request, including after refresh.
+The owner observed the synthetic session cookie in browser storage
+with the expected attributes, but DevTools reported "No request
+cookies were sent" for the failed login request. The server requires
+the pending authorization request from that cookie at this endpoint.
+Strict SameSite is a leading hypothesis, not a proven exclusion reason.
+
+Set explicit SameSite=Lax only for the external synthetic OAuth mode.
+Lax allows top-level cross-site safe-method navigation while limiting
+cross-site unsafe-method cookie transmission; it is not SameSite=None.
+The local mode stays Strict. Secure, HttpOnly, host-only and
+/authorize path scope are retained. Exact-origin POST checks,
+single-use login/consent transactions, PKCE, resource and workspace
+binding, scope checks and independent revocation remain unchanged.
+
+Six additional tests cover initial redirect cookie attributes,
+missing-session denial and absent/foreign Origin on login and consent
+POSTs with an established session. Existing external cookie assertions
+are updated to Lax. Expected explicit suite: 106 cases, pending owner
+execution. HTTPX/TestClient do not enforce browser SameSite policy;
+successful tests establish the emitted cookie and server-side
+validation contract, not actual browser compatibility.
+
+Reference: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Set-Cookie
+
+Stop the origin before updating code. Retry fresh authorization with
+the same plugin and exact callback; clear only the experimental
+hostname's stale session cookie if needed. The actual browser handoff,
+token exchange and authenticated ChatGPT tool execution remain open.
