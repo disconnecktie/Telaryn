@@ -288,7 +288,8 @@ Owner-reported local verification at PR #36 implementation head
 `87c2dec709da1ae637a8073747d01b97a7eb8503`: 76/76 cases passed (47 prior + 29 new) in 5.36 seconds,
 with one previously observed Starlette TestClient dependency deprecation
 warning and no failures. This is simulated HTTPS verification, not a live
-TLS or ChatGPT connection. A dependency advisory audit remains pending.
+TLS or ChatGPT connection. The resolved-environment dependency advisory audit was subsequently
+completed as recorded below.
 The new tests exercise simulated HTTPS, three predefined client methods,
 secure cookies, matching metadata, authentication challenges, tool scopes,
 workspace isolation, revocation, origin/path/method/size rejection,
@@ -305,3 +306,82 @@ in-process HTTPS configuration feasibility only, not real TLS, remote
 transport, ChatGPT compatibility or production readiness.
 
 Reference: https://developers.openai.com/plugins/build/auth
+
+### Dependency advisory audit and post-remediation verification
+
+Owner supplied pip-audit output on 13 December 2026 for the isolated
+OAuth virtual environment. Initial scan reported 14 findings in pip
+23.2.1 (seven distinct advisory IDs, repeated in the output); no other
+package findings were reported. After upgrading pip to 26.3.1, the
+follow-up JSON audit reported "No known vulnerabilities found", empty
+vulnerability lists for the resolved packages and no fixes required.
+
+Key audited versions: mcp 1.30.0, Authlib 1.9.11, Flask 3.1.3,
+a2wsgi 1.10.10, Starlette 1.10.0, Uvicorn 0.56.0, Werkzeug 3.1.9,
+cryptography 51.0.1, httpx 0.29.0 and pytest 9.2.0. The explicit five-module
+regression suite was rerun under Windows Python 3.12.0: 76 passed,
+one known Starlette TestClient deprecation warning, in 5.02 seconds.
+Evidence is owner-supplied terminal output, not independently executed
+CI. No dependency advisory findings remain in this scan; this is not a
+guarantee of absence of vulnerabilities. The supplied transcript does
+not include pip check output. PR #36 was merged at
+`a0c141928d448f19924171ebd60d5e824a1d842b`; both post-merge workflows passed
+(Source Review CI 49118192824 and Private History Secret Audit 49118192821).
+
+## Authenticated loopback origin and socket verification (PR #37 candidate)
+
+The new launcher runs a single Uvicorn worker on 127.0.0.1:8769,
+never a public interface. It requires explicit local-edge enablement,
+a canonical configured HTTPS issuer, exact registered callback, client
+auth method, and a separate random edge credential. Configuration values
+are consumed from the process environment. Confidential client and edge
+credentials must differ; only digests are retained by the app. No
+production identity, session, workspace or database is used.
+
+The edge contract is intentionally narrow: the actual peer must be
+IPv4 loopback, with exactly one matching X-Telaryn-Poc-Edge credential,
+exact public Host and exactly one X-Forwarded-Proto: https value.
+Uvicorn proxy-header handling is disabled. The authenticated wrapper
+reconstructs the canonical HTTPS scope, removes the edge credential
+and discards caller forwarding headers before the existing ingress
+gate. No request can select a different issuer, resource or workspace.
+This is a trust contract for a future reviewed TLS-terminating edge;
+the header alone is not TLS or proof of Cloudflare provenance.
+Do not enable a public route until a separate review establishes that
+the edge enforces HTTPS, overwrites (never passes through) the private
+edge credential, preserves the expected Host, and prevents the
+credential from being returned or logged. Do not put it in source,
+a URL, public DNS, or client-visible configuration.
+
+Access logs are disabled and selected application loggers restricted
+in the launcher; real edge/origin redaction remains to be verified.
+The origin has bounded concurrency, request-body/time limits,
+short keep-alive, a 30-minute process acceptance window and a bounded
+graceful shutdown. The lifespan handler clears grants on shutdown.
+The main entry point also clears grants on exit. Restarting discards
+the entire synthetic store. There is no refresh flow and no persistent
+credential or ticket store. This remains an experimental server.
+
+Run the expanded suite from the experiment directory:
+
+```powershell
+$oauthPy = "$env:TEMP\telaryn-mcp-oauth-venv\Scripts\python.exe"
+& $oauthPy -m pip check
+& $oauthPy -m pytest check_mcp.py check_auth_mcp.py check_oauth_poc.py check_live_oauth.py check_external_oauth.py check_external_socket.py -v
+```
+
+Expected 92 cases (76 prior and 16 new), pending local execution.
+The new test module starts Uvicorn on a prebound ephemeral loopback
+socket, uses a test-only HTTPX transport to emulate the trusted TLS
+edge, and checks runtime configuration, OAuth discovery, login,
+workspace consent, read-only denial, foreign-ID isolation, concurrent
+idempotent writes, revocation, forged edge headers, concurrency and
+deadline/shutdown behavior. It performs real TCP requests, not real
+TLS or Cloudflare requests. No external network is needed for these
+tests. No new package is required by this increment.
+
+Do not launch the origin manually or configure a tunnel as part of this
+PR. External client registration, verified edge header injection and
+logging controls, actual TLS, final dependency advisory scan and
+owner-approved exposure remain separate gates. The socket tests are
+not ChatGPT compatibility evidence. No production readiness is claimed.
