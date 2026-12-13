@@ -238,6 +238,7 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                 return error("invalid_login", 401)
             session.clear()
             session["synthetic_user"] = user
+            session["login_request"] = digest(urlencode(sorted(pending.items())))
             session.permanent = True
             return redirect("/authorize?" + urlencode(pending), code=303)
 
@@ -288,7 +289,9 @@ def build_authorization_app(store: Store, *, login_hashes=None):
                 grant = server.get_consent_grant(end_user=user)
             except OAuth2Error as exc:
                 return error(exc.error)
-            if not store.users.get(user):
+            fresh_login = (not browser_mode or session.get("login_request") ==
+                           digest(urlencode(sorted(args.items()))))
+            if not store.users.get(user) or not fresh_login:
                 if browser_mode and request.method == "GET":
                     session.clear()
                     session["login_query"] = args.to_dict()
