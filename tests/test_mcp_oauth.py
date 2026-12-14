@@ -396,3 +396,76 @@ def test_disabled_token_and_decision_do_not_touch_database(fixture, monkeypatch)
         assert client.post(path, data={"code": "x"}).status_code == 404
     assert count(engine, MCPConsent) == 0
     assert count(engine, MCPGrant) == 0
+
+
+def test_revocation_endpoint_is_independent_and_idempotent(fixture):
+    browser, client, engine, (alpha, bravo, _, _) = fixture
+    login(browser)
+    tokens = []
+    for workspace in (alpha, bravo):
+        page = begin(browser)
+        redirect = approve(browser, page, workspace)
+        code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+        response = redeem(client, code)
+        assert response.status_code == 200
+        tokens.append(response.json()["access_token"])
+    data = {"client_id": CLIENT, "token": tokens[0], "token_type_hint": "access_token"}
+    response = client.post("/mcp-oauth/revoke", data=data)
+    assert response.status_code == 200 and response.content == b""
+    assert response.headers["cache-control"] == "no-store"
+    assert client.post("/mcp-oauth/revoke", data=data).status_code == 200
+    assert browser.get("/auth/session").status_code == 200
+    with Session(engine) as db:
+        binding = MCPBinding(ISSUER, CLIENT, RESOURCE)
+        with pytest.raises(MCPAccessDenied):
+            verify_mcp_grant(db, token=tokens[0], binding=binding, required_scope=PROJECT_READ)
+        assert verify_mcp_grant(db, token=tokens[1], binding=binding,
+                                required_scope=PROJECT_READ).workspace_id == bravo
+
+
+@pytest.mark.parametrize("bad", ["client", "browser", "basic", "origin", "query", "override"])
+def test_revocation_rejects_unbound_requests(fixture, bad):
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    page = begin(browser)
+    redirect = approve(browser, page, alpha)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    response = redeem(client, code)
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    data = {"client_id": CLIENT, "token": token}
+    path = "/mcp-oauth/revoke"
+    if bad == "client":
+        response = client.post(path, data=data | {"client_id": "other"})
+    elif bad == "browser":
+        response = browser.post(path, data=data, headers=ORIGIN)
+    elif bad == "basic":
+        response = client.post(path, data=data, auth=(CLIENT, "unused"))
+    elif bad == "origin":
+        response = client.post(path, data=data, headers=ORIGIN)
+    elif bad == "query":
+        response = client.post(path + "?token=unexpected", data=data)
+    else:
+        response = client.post(path, data=data | {"workspace_id": str(alpha)})
+    assert response.status_code == 400
+    with Session(engine) as db:
+        assert verify_mcp_grant(db, token=token,
+            binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=PROJECT_READ)
+
+
+@pytest.mark.parametrize("token", ["malformed", "mcp_" + "x"*64, "mcc_" + "x"*64])
+def test_unknown_revocation_is_indistinguishable(fixture, token):
+    _, client, engine, _ = fixture
+    response = client.post("/mcp-oauth/revoke", data={
+        "client_id": CLIENT, "token": token, "token_type_hint": "unknown",
+    })
+    assert response.status_code == 200 and response.content == b""
+    assert count(engine, MCPGrant) == 0
+
+
+def test_revocation_disabled_by_default(fixture, monkeypatch):
+    _, client, _, _ = fixture
+    monkeypatch.setattr(settings, "mcp_oauth_dev_enabled", False)
+    assert client.post("/mcp-oauth/revoke", data={
+        "client_id": CLIENT, "token": "unknown",
+    }).status_code == 404
