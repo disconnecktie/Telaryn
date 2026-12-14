@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.time import utc_now
 from app.models.mcp_grant import MCPGrant
 from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
+from app.models.mcp_consent import MCPConsent
 from app.models.user import User
 from app.services.mcp_authorization import (
     MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
@@ -90,6 +91,11 @@ def revoke_mcp_grants_for_subject(
     if workspace_id is not None:
         code_filters.append(Code.workspace_id == workspace_id)
     db.execute(update(Code).where(*code_filters).values(revoked_at=utc_now()))
+    # Workspace selection is not yet bound on pending consent. Any subject
+    # authorization change invalidates all of that user's pending requests.
+    db.execute(update(MCPConsent).where(
+        MCPConsent.user_id == user_id, MCPConsent.status == "pending",
+    ).values(status="revoked", decided_at=utc_now()))
     return result.rowcount or 0
 
 
