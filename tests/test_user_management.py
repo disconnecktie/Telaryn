@@ -1,5 +1,6 @@
 """Exercise deployment-admin lifecycle boundaries without exposing work content."""
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -15,6 +16,12 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import hash_password
+from app.models.mcp_grant import MCPGrant
+from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
+from app.services.mcp_grants import (
+    MCPBinding, issue_mcp_grant, verify_mcp_grant,
+    lock_mcp_grant_subject, revoke_mcp_grants_for_subject,
+)
 
 
 ORIGIN = {"Origin": "http://localhost:5173"}
@@ -162,5 +169,149 @@ def test_workspace_membership_management_preserves_active_owner(monkeypatch):
             json={"confirmed": True},
         )
         assert rejected.status_code == 409
+    finally:
+        teardown(engine, db)
+
+
+MCP_BINDING = MCPBinding("https://auth.example.test/", "lifecycle-test",
+                         "https://mcp.example.test/mcp")
+
+
+def issue_lifecycle_grant(db, user, workspace):
+    grant, raw = issue_mcp_grant(
+        db, user_id=user.id, workspace_id=workspace.id,
+        scopes=READ_SCOPES, binding=MCP_BINDING,
+    )
+    grant_id = grant.id
+    db.commit()
+    return grant_id, raw
+
+
+def verify_lifecycle_grant(db, raw):
+    return verify_mcp_grant(db, token=raw, binding=MCP_BINDING, required_scope=TICKET_READ)
+
+
+def add_shared_workspace(db, admin, member):
+    workspace = Workspace(name="Second workspace", created_by_user_id=admin.id)
+    db.add(workspace)
+    db.flush()
+    db.add_all([
+        WorkspaceMembership(workspace_id=workspace.id, user_id=admin.id, role="owner"),
+        WorkspaceMembership(workspace_id=workspace.id, user_id=member.id, role="owner"),
+    ])
+    db.commit()
+    return workspace
+
+
+def test_mcp_disable_reactivate_never_revives_grants(monkeypatch):
+    engine, db, admin, member, client, _ = setup(monkeypatch)
+    try:
+        login(client, admin.email)
+        alpha = db.query(Workspace).one()
+        bravo = add_shared_workspace(db, admin, member)
+        a_id, a = issue_lifecycle_grant(db, member, alpha)
+        b_id, b = issue_lifecycle_grant(db, member, bravo)
+        _, unaffected = issue_lifecycle_grant(db, admin, alpha)
+        for action in ("disable", "reactivate"):
+            response = client.post(
+                f"/user-management/users/{member.id}/{action}",
+                headers=ORIGIN, json={"confirmed": True},
+            )
+            assert response.status_code == 200
+            for raw in (a, b):
+                with pytest.raises(MCPAccessDenied):
+                    verify_lifecycle_grant(db, raw)
+            assert verify_lifecycle_grant(db, unaffected).user_id == admin.id
+        assert db.get(MCPGrant, a_id).revoked_at is not None
+        assert db.get(MCPGrant, b_id).revoked_at is not None
+        _, fresh = issue_lifecycle_grant(db, member, alpha)
+        assert verify_lifecycle_grant(db, fresh).workspace_id == alpha.id
+    finally:
+        teardown(engine, db)
+
+
+@pytest.mark.parametrize("action", ["role", "remove"])
+def test_mcp_membership_invalidation_stays_workspace_scoped(monkeypatch, action):
+    engine, db, admin, member, client, _ = setup(monkeypatch)
+    try:
+        login(client, admin.email)
+        alpha = db.query(Workspace).one()
+        bravo = add_shared_workspace(db, admin, member)
+        grant_id, raw = issue_lifecycle_grant(db, member, alpha)
+        _, unaffected = issue_lifecycle_grant(db, member, bravo)
+        _, admin_raw = issue_lifecycle_grant(db, admin, alpha)
+        url = f"/user-management/users/{member.id}/workspaces/{alpha.id}"
+        if action == "role":
+            response = client.patch(url, headers=ORIGIN, json={"confirmed": True, "role": "member"})
+        else:
+            response = client.request("DELETE", url, headers=ORIGIN, json={"confirmed": True})
+        assert response.status_code == 200
+        with pytest.raises(MCPAccessDenied):
+            verify_lifecycle_grant(db, raw)
+        revoked_at = db.get(MCPGrant, grant_id).revoked_at
+        assert revoked_at is not None
+        if action == "role":
+            assert client.patch(url, headers=ORIGIN, json={"confirmed": True, "role": "owner"}).status_code == 200
+        else:
+            db.add(WorkspaceMembership(workspace_id=alpha.id, user_id=member.id, role="owner"))
+            db.commit()
+        with pytest.raises(MCPAccessDenied):
+            verify_lifecycle_grant(db, raw)
+        assert db.get(MCPGrant, grant_id).revoked_at == revoked_at
+        assert verify_lifecycle_grant(db, unaffected).workspace_id == bravo.id
+        assert verify_lifecycle_grant(db, admin_raw).user_id == admin.id
+        _, fresh = issue_lifecycle_grant(db, member, alpha)
+        assert verify_lifecycle_grant(db, fresh).workspace_id == alpha.id
+    finally:
+        teardown(engine, db)
+
+
+def test_mcp_noop_and_rejected_admin_actions_do_not_revoke(monkeypatch):
+    engine, db, admin, member, client, member_client = setup(monkeypatch)
+    try:
+        login(client, admin.email)
+        login(member_client, member.email)
+        workspace = db.query(Workspace).one()
+        _, raw = issue_lifecycle_grant(db, admin, workspace)
+        url = f"/user-management/users/{admin.id}/workspaces/{workspace.id}"
+        assert client.patch(url, headers=ORIGIN, json={"confirmed": True, "role": "owner"}).status_code == 200
+        assert client.post(f"/user-management/users/{admin.id}/disable",
+                           headers=ORIGIN, json={"confirmed": True}).status_code == 409
+        assert member_client.patch(url, headers=ORIGIN,
+                                   json={"confirmed": True, "role": "member"}).status_code == 403
+        assert verify_lifecycle_grant(db, raw).user_id == admin.id
+    finally:
+        teardown(engine, db)
+
+
+def test_browser_only_session_revocation_leaves_mcp_grants_active(monkeypatch):
+    engine, db, admin, member, client, member_client = setup(monkeypatch)
+    try:
+        login(client, admin.email)
+        login(member_client, member.email)
+        _, raw = issue_lifecycle_grant(db, member, db.query(Workspace).one())
+        response = client.post(f"/user-management/users/{member.id}/revoke-sessions",
+                               headers=ORIGIN, json={"confirmed": True})
+        assert response.status_code == 200
+        assert member_client.get("/auth/session").status_code == 401
+        assert verify_lifecycle_grant(db, raw).user_id == member.id
+    finally:
+        teardown(engine, db)
+
+
+def test_mcp_lifecycle_rollback_preserves_grant_and_account(monkeypatch):
+    engine, db, admin, member, _, _ = setup(monkeypatch)
+    try:
+        _, raw = issue_lifecycle_grant(db, member, db.query(Workspace).one())
+        user_id = member.id
+        assert lock_mcp_grant_subject(db, user_id=user_id)
+        member.account_status = "disabled"
+        assert revoke_mcp_grants_for_subject(db, user_id=user_id) == 1
+        db.flush()
+        with pytest.raises(MCPAccessDenied):
+            verify_lifecycle_grant(db, raw)
+        db.rollback()
+        assert db.get(User, user_id).account_status == "active"
+        assert verify_lifecycle_grant(db, raw).user_id == user_id
     finally:
         teardown(engine, db)

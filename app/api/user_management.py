@@ -23,6 +23,7 @@ from app.schemas.user_management import (
     WorkspaceMembershipRoleAction,
 )
 from app.services.auth import AuthContext, require_auth_context
+from app.services.mcp_grants import lock_mcp_grant_subject, revoke_mcp_grants_for_subject
 from app.services.user_management import (
     record_account_admin_event,
     require_deployment_administrator,
@@ -125,7 +126,8 @@ def disable_user(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_deployment_administrator),
 ):
-    user = db.get(User, user_id)
+    lock_mcp_grant_subject(db, user_id=user_id)
+    user = db.get(User, user_id, populate_existing=True)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
     if user.id == auth.user.id:
@@ -137,6 +139,7 @@ def disable_user(
     user.account_status = "disabled"
     user.disabled_at = utc_now()
     revoke_user_sessions(db, user_id=user.id)
+    revoke_mcp_grants_for_subject(db, user_id=user.id)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="account_disabled", outcome="success")
     db.commit()
     db.refresh(user)
@@ -150,11 +153,14 @@ def reactivate_user(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_deployment_administrator),
 ):
-    user = db.get(User, user_id)
+    lock_mcp_grant_subject(db, user_id=user_id)
+    user = db.get(User, user_id, populate_existing=True)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
     if user.account_status == "active":
         raise HTTPException(status_code=409, detail="This account is already active.")
+    # Defense in depth: a reactivation cannot revive earlier credentials.
+    revoke_mcp_grants_for_subject(db, user_id=user.id)
     user.account_status = "active"
     user.disabled_at = None
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="account_reactivated", outcome="success")
@@ -187,11 +193,12 @@ def change_workspace_role(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_deployment_administrator),
 ):
-    user = db.get(User, user_id)
+    lock_mcp_grant_subject(db, user_id=user_id)
+    user = db.get(User, user_id, populate_existing=True)
     membership = db.scalar(select(WorkspaceMembership).where(
         WorkspaceMembership.user_id == user_id,
         WorkspaceMembership.workspace_id == workspace_id,
-    ))
+    ).execution_options(populate_existing=True))
     if user is None or membership is None:
         raise HTTPException(status_code=404, detail="Workspace membership not found.")
     if membership.role == payload.role:
@@ -201,6 +208,7 @@ def change_workspace_role(
     ):
         raise HTTPException(status_code=409, detail="Add another active workspace owner before changing this role.")
     membership.role = payload.role
+    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="workspace_role_changed", outcome="success")
     db.commit()
     return read_user(user.id, db, auth)
@@ -214,11 +222,12 @@ def remove_workspace_membership(
     db: Session = Depends(get_db),
     auth: AuthContext = Depends(require_deployment_administrator),
 ):
-    user = db.get(User, user_id)
+    lock_mcp_grant_subject(db, user_id=user_id)
+    user = db.get(User, user_id, populate_existing=True)
     membership = db.scalar(select(WorkspaceMembership).where(
         WorkspaceMembership.user_id == user_id,
         WorkspaceMembership.workspace_id == workspace_id,
-    ))
+    ).execution_options(populate_existing=True))
     if user is None or membership is None:
         raise HTTPException(status_code=404, detail="Workspace membership not found.")
     if membership.role == "owner" and user.account_status == "active" and would_leave_workspace_without_active_owner(
@@ -226,6 +235,7 @@ def remove_workspace_membership(
     ):
         raise HTTPException(status_code=409, detail="Add another active workspace owner before removing this membership.")
     db.delete(membership)
+    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="workspace_membership_removed", outcome="success")
     db.commit()
     return read_user(user.id, db, auth)
