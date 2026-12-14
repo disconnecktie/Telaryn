@@ -1014,3 +1014,72 @@ external deployment. Third-party notice updated. No new database
 migration, public resource endpoint, automatic login handoff, audit,
 scheduler or deployment. This is protocol validation integration,
 not a full OAuth conformance certification.
+
+### Phase 2: authenticated OAuth login handoff (PR #53 candidate)
+
+PR #52 merged at `a9f7e274fb3a8092eb360d1c310173763d426dbe`;
+post-merge Source Review CI 49353466233 and Private History Secret
+Audit 49353465017 passed. Authlib integration owner regression
+passed as recorded above.
+
+Add migration f53e137c9a24 after e50e137c9a23: a bounded anonymous
+login handoff table and seeded singleton capacity-lock table.
+No existing account, session, grant, project or ticket is modified.
+A valid authorization request without an authenticated session
+creates a five-minute browser-bound handoff. Freeze only validated
+OAuth parameters on the server, after strict transport, Authlib and
+Telaryn checks, including state syntax. Generate two independent
+opaque random secrets: the form handle and a browser secret carried
+by a Secure HttpOnly SameSite=Strict host-only __Host- cookie.
+Store only their digests. No passwords or raw browser session
+credentials are persisted in handoff records. A database singleton
+write lock serializes anonymous creation; prune expired records
+before inserting, with a global maximum of 64 outstanding records.
+Exhaustion fails closed with 429. A new handoff replaces the
+browser's prior handoff cookie, so parallel unsigned-in flows in the
+same browser are intentionally not supported. Expired abandoned
+records are pruned on subsequent creation; no scheduled cleanup.
+
+The development login page submits to the existing /auth/login JSON
+endpoint using same-origin fetch and the normal session cookie.
+No new password authentication API or frontend/gateway route is
+introduced. A per-response CSP nonce permits only the inline
+first-party login script; no external script or arbitrary return URL.
+Use origin-only Referrer-Policy on the form page and no-store.
+Password inputs have no native form names; the script clears the
+password after the login request. The original OAuth state, scope,
+callback and challenge never travel in the resume form. The script
+submits a same-origin POST /mcp-oauth/resume containing only the
+handle after successful login. Require the exact Origin, browser
+secret, live authenticated session created after the handoff, and
+current registration. Consume the handoff and create explicit
+workspace consent in one transaction; rollback preserves the
+handoff on failed consent creation. Remove the handoff cookie after
+success. No code or grant exists until consent and exchange complete.
+
+Twelve additional expected HTTP/migration cases (79 targeted and
+481 total backend tests) cover successful resume and frozen scope/
+state, replay, wrong handle/browser/Origin, parameter overrides,
+expiry, capacity, old session, registration change, disabled route,
+and migration round-trip. The previous unauthenticated HTTP test
+now checks the login page, security headers and absence of consent/
+code/grant. The Chromium smoke begins from an unauthenticated
+cross-site navigation, uses the real development login page and
+existing login endpoint, resumes the original request, approves an
+explicit workspace and verifies its original state and PKCE proof.
+It also exercises already-authenticated authorization for denial.
+
+This is a default-off development adapter, not external ingress
+approval. The global capacity cap bounds stored requests but is not
+a substitute for ingress rate limiting or password-abuse protection
+on the existing login route; a hostile caller could exhaust the
+handoff slots temporarily. No public exposure, production migration,
+gateway change, frontend integration, scheduler or deployment.
+Full conformance, real deployment routing and login abuse review,
+dependency audit and durable audit attribution remain open.
+Owner-reported local verification at implementation head
+`013f099da5563b13e1ecc41622c2c16d749ecfbb`: all requested checks
+and tests ran as expected and passed. Exact local counts, timings
+and individual browser checkpoint output were not separately supplied.
+Exact-head CI passed: Telaryn Private History Secret Audit (49389113008); Telaryn Source Review CI (49389113024).
+Refresh exact-head CI for this documentation-only commit.

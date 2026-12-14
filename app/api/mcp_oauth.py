@@ -1,14 +1,15 @@
 """Development-only HTTP adapter for the internal MCP consent/code services.
 
 This is a bounded integration fixture, NOT an externally approved OAuth
-server. No MCP resource endpoint, refresh, dynamic registration or login
-handoff. Require an existing Telaryn browser session for consent. Keep
+server. No MCP resource endpoint, refresh or dynamic registration.
+Require a real Telaryn browser session before consent. Keep
 disabled in deployed environments until protocol and ingress review.
 """
 from __future__ import annotations
 
 from html import escape
 import re
+import secrets
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from authlib.oauth2.rfc6749 import OAuth2Error
@@ -27,6 +28,9 @@ from app.services.mcp_codes import CHALLENGE_PATTERN, MCPCodeRegistration, MCPCo
 from app.services.mcp_oauth_protocol import validate_authorization, validate_token, validate_revocation_client
 from app.services.mcp_consent import begin_mcp_consent, decide_mcp_consent, CONSENT_LIFETIME
 from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject, revoke_mcp_grant
+from app.services.mcp_login_handoff import (
+    begin_login_handoff, take_login_handoff, HandoffCapacity, COOKIE_NAME, HANDOFF_LIFETIME,
+)
 
 router = APIRouter(include_in_schema=False)
 MAX_QUERY = 4096
@@ -161,6 +165,107 @@ fieldset {{margin:1rem 0}} form {{margin:1rem 0}} code {{overflow-wrap:anywhere}
     return HTMLResponse(body, headers=_headers(form_origin=_origin(registration.redirect_uri)))
 
 
+def _validated_authorization(registration, fields):
+    """Revalidate both incoming and server-frozen authorization requests."""
+    if not isinstance(fields, dict) or set(fields) != AUTHORIZE_FIELDS:
+        raise ValueError()
+    if any(not isinstance(value, str) or not value for value in fields.values()):
+        raise ValueError()
+    if fields["response_type"] != "code":
+        raise ValueError()
+    scopes = fields["scope"].split(" ")
+    if len(scopes) != len(set(scopes)) or not frozenset(scopes) <= READ_SCOPES:
+        raise ValueError()
+    if (fields["resource"] != registration.binding.resource
+            or fields["code_challenge_method"] != "S256"
+            or not CHALLENGE_PATTERN.fullmatch(fields["code_challenge"])):
+        raise ValueError()
+    state = fields["state"]
+    if (not 1 <= len(state) <= 512 or not state.isascii()
+            or any(ord(c) < 33 or ord(c) == 127 for c in state)):
+        raise ValueError()
+    resolved = validate_authorization(registration, fields)
+    if frozenset(resolved.split(" ")) != frozenset(scopes):
+        raise ValueError()
+    return frozenset(scopes)
+
+
+def _begin_consent(db, auth, registration, fields, scopes):
+    if not lock_mcp_grant_subject(db, user_id=auth.user.id):
+        raise MCPAccessDenied()
+    recent = db.scalar(select(func.count()).select_from(MCPConsent).where(
+        MCPConsent.user_id == auth.user.id,
+        MCPConsent.issued_at > utc_now() - CONSENT_LIFETIME,
+    ))
+    if recent >= MAX_RECENT_CONSENTS:
+        raise HandoffCapacity()
+    arguments = {k: v for k, v in fields.items() if k not in {"response_type", "scope"}}
+    started = begin_mcp_consent(db, auth=auth, registration=registration,
+                                scopes=scopes, **arguments)
+    return _consent_page(started, registration)
+
+
+def _login_page(started):
+    # This page uses the existing JSON login endpoint, not a second password
+    # authentication route. No third-party scripts or arbitrary return URL.
+    nonce = secrets.token_urlsafe(24)
+    handle = escape(started.handle)
+    body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in to Telaryn</title><style>
+body {{font:16px system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:1rem}}
+label {{display:block;margin:.8rem 0}} input {{display:block;font:inherit}}
+button {{font:inherit;padding:.5rem 1rem}} </style></head><body><main>
+<h1>Sign in required</h1><p>Sign in to Telaryn to continue this development connection.
+You will choose a workspace on the next page.</p>
+<form id="login" method="post" action="/auth/login">
+<label>Email <input id="email" type="email" autocomplete="username" maxlength="320" required></label>
+<label>Password <input id="password" type="password" autocomplete="current-password" maxlength="1024" required></label>
+<button type="submit">Sign in and continue</button></form>
+<p id="status" role="status"></p><noscript>JavaScript is required to sign in here. Restart authorization after signing in to Telaryn.</noscript>
+<form id="resume" method="post" action="/mcp-oauth/resume">
+<input type="hidden" name="handle" value="{handle}"></form>
+<script nonce="{nonce}">
+document.querySelector('#login').addEventListener('submit', async event => {{
+  event.preventDefault();
+  const button = event.target.querySelector('button');
+  const status = document.querySelector('#status');
+  const password = document.querySelector('#password');
+  button.disabled = true;
+  status.textContent = 'Signing in...';
+  try {{
+    const response = await fetch('/auth/login', {{
+      method: 'POST', credentials: 'same-origin', redirect: 'error',
+      headers: {{'Content-Type': 'application/json'}},
+      body: JSON.stringify({{email: document.querySelector('#email').value, password: password.value}})
+    }});
+    password.value = '';
+    if (response.ok) {{
+      document.querySelector('#resume').requestSubmit();
+      return;
+    }}
+    status.textContent = 'Sign in failed. Check your credentials or restart the connection.';
+  }} catch {{
+    password.value = '';
+    status.textContent = 'Sign in failed. Restart the connection.';
+  }}
+  button.disabled = false;
+}});
+</script></main></body></html>"""
+    headers = _headers()
+    headers["Referrer-Policy"] = "strict-origin"
+    headers["Content-Security-Policy"] = (
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+        "style-src 'unsafe-inline'; form-action 'self'; connect-src 'self'; "
+        f"script-src 'nonce-{nonce}'"
+    )
+    response = HTMLResponse(body, headers=headers)
+    response.set_cookie(COOKIE_NAME, started.browser_secret,
+                        max_age=int(HANDOFF_LIFETIME.total_seconds()),
+                        secure=True, httponly=True, samesite="strict", path="/")
+    return response
+
+
 @router.get("/mcp-oauth/authorize")
 def authorize(request: Request, db: Session = Depends(get_db),
               registration: MCPCodeRegistration = Depends(_registration)):
@@ -169,53 +274,62 @@ def authorize(request: Request, db: Session = Depends(get_db),
         if len(raw) > MAX_QUERY:
             raise ValueError()
         fields = _parse(raw.decode("ascii"), AUTHORIZE_FIELDS, {"ui_locales"})
-        if fields["response_type"] != "code":
-            raise ValueError()
         locale = fields.pop("ui_locales", None)
         if locale is not None and not re.fullmatch(r"[A-Za-z0-9 -]{1,128}", locale):
             raise ValueError()
-        scopes = fields["scope"].split(" ")
-        if len(scopes) != len(set(scopes)) or not frozenset(scopes) <= READ_SCOPES:
-            raise ValueError()
-        if fields["resource"] != registration.binding.resource:
-            raise ValueError()
-        # Mandatory S256 (including canonical challenge) and explicit
-        # redirect remain enforced by the Telaryn service as well.
-        if (fields["code_challenge_method"] != "S256"
-                or not CHALLENGE_PATTERN.fullmatch(fields["code_challenge"])):
-            raise ValueError()
-        resolved = validate_authorization(registration, fields)
-        if frozenset(resolved.split(" ")) != frozenset(scopes):
-            raise ValueError()
-        fields.pop("response_type")
-        fields.pop("scope")
+        scopes = _validated_authorization(registration, fields)
     except (ValueError, UnicodeError, OAuth2Error):
         return _error()
     try:
         auth = _browser(request, db)
     except HTTPException:
-        return HTMLResponse(
-            "<!doctype html><html lang='en'><title>Sign in required</title>"
-            "<h1>Sign in required</h1><p>Open Telaryn in another tab, sign in, "
-            "then restart authorization from the client.</p></html>",
-            status_code=401, headers=_headers(),
-        )
-    try:
-        if not lock_mcp_grant_subject(db, user_id=auth.user.id):
-            raise MCPAccessDenied()
-        recent = db.scalar(select(func.count()).select_from(MCPConsent).where(
-            MCPConsent.user_id == auth.user.id,
-            MCPConsent.issued_at > utc_now() - CONSENT_LIFETIME,
-        ))
-        if recent >= MAX_RECENT_CONSENTS:
+        try:
+            started = begin_login_handoff(db, registration=registration, fields=fields)
+            response = _login_page(started)
+            db.commit()
+            return response
+        except HandoffCapacity:
             db.rollback()
             return _error("temporarily_unavailable", 429)
-        started = begin_mcp_consent(db, auth=auth, registration=registration,
-                                    scopes=frozenset(scopes), **fields)
-        page = _consent_page(started, registration)
+        except MCPAccessDenied:
+            db.rollback()
+            return _error()
+    try:
+        page = _begin_consent(db, auth, registration, fields, scopes)
         db.commit()
         return page
+    except HandoffCapacity:
+        db.rollback()
+        return _error("temporarily_unavailable", 429)
     except MCPAccessDenied:
+        db.rollback()
+        return _error()
+
+
+@router.post("/mcp-oauth/resume")
+def resume(request: Request, db: Session = Depends(get_db),
+           registration: MCPCodeRegistration = Depends(_registration),
+           raw: str = Depends(_form)):
+    if request.headers.getlist("origin") != [registration.binding.issuer]:
+        return _error("invalid_request", 403)
+    try:
+        fields = _parse(raw, {"handle"})
+        auth = _browser(request, db)
+        frozen = take_login_handoff(db, auth=auth, registration=registration,
+                                    handle=fields["handle"],
+                                    browser_secret=request.cookies.get(COOKIE_NAME))
+        scopes = _validated_authorization(registration, frozen)
+        page = _begin_consent(db, auth, registration, frozen, scopes)
+        page.delete_cookie(COOKIE_NAME, path="/", secure=True, httponly=True, samesite="strict")
+        db.commit()
+        return page
+    except HTTPException:
+        db.rollback()
+        return _error("invalid_request", 401)
+    except HandoffCapacity:
+        db.rollback()
+        return _error("temporarily_unavailable", 429)
+    except (MCPAccessDenied, ValueError, OAuth2Error):
         db.rollback()
         return _error()
 

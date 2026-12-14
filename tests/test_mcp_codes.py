@@ -346,7 +346,7 @@ def test_link_migration_invalidates_unlinked_and_downgraded_credentials(tmp_path
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "replay.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["e50e137c9a23"]
+    assert ScriptDirectory.from_config(config).get_revision("e50e137c9a23").down_revision == "d47e137c9a22"
     command.upgrade(config, "d47e137c9a22")
     engine = create_engine(url)
     try:
