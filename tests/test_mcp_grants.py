@@ -212,12 +212,12 @@ def test_additive_migration_and_downgrade(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "migration.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["c7e137a94d62"]
+    assert ScriptDirectory.from_config(config).get_heads() == ["b46e137c9a21"]
     command.upgrade(config, "a116b010c005")
     engine = create_engine(url)
     try:
         assert "mcp_grants" not in inspect(engine).get_table_names()
-        command.upgrade(config, "head")
+        command.upgrade(config, "c7e137a94d62")
         assert "mcp_grants" in inspect(engine).get_table_names()
         with Session(engine) as db:
             user = db.scalar(select(User))
