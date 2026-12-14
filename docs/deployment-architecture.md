@@ -892,8 +892,12 @@ Chromium and disposable PostgreSQL proofs now verify durable replay
 revocation. Migration regression tests target historical revisions
 without invoking current exchange against a pre-link schema. New
 migration round-trip checks prove old unlinked credentials and
-downgraded credentials cannot revive. Local and CI verification
-remain pending.
+downgraded credentials cannot revive. Owner-reported local verification
+at implementation head `b8f319af36405590f36ea81b2961c06196daa9df`:
+all requested tests passed, with the same previously reported warnings.
+Exact local test counts, timings and individual checkpoint output were
+not supplied in this report. Exact-head CI passed: Telaryn Private History Secret Audit (49326340591); Telaryn Source Review CI (49326340590).
+Refresh exact-head CI for this documentation-only commit.
 
 This increment intentionally isolates replay and revocation from the
 larger Authlib protocol integration, browser login handoff, credential
