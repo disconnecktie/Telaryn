@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.time import utc_now
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
 from app.models.user import User
 from app.services.mcp_authorization import (
     MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
@@ -83,6 +84,12 @@ def revoke_mcp_grants_for_subject(
     result = db.execute(
         update(MCPGrant).where(*filters).values(revoked_at=utc_now())
     )
+    # Invalidate pending approvals too; restoration cannot revive old codes.
+    code_filters = [Code.user_id == user_id, Code.revoked_at.is_(None),
+                    Code.consumed_at.is_(None)]
+    if workspace_id is not None:
+        code_filters.append(Code.workspace_id == workspace_id)
+    db.execute(update(Code).where(*code_filters).values(revoked_at=utc_now()))
     return result.rowcount or 0
 
 

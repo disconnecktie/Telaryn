@@ -170,6 +170,48 @@ def verify_mcp_grant_persistence(email: str) -> None:
             raise RuntimeError("Revoked MCP credential remained valid.")
 
 
+def verify_mcp_code_exchange(email: str) -> None:
+    """Verify migrated PostgreSQL authorization codes and single-use exchange."""
+    from base64 import urlsafe_b64encode
+    from hashlib import sha256
+    from app.services.auth import AuthContext, create_auth_session
+    from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
+    from app.services.mcp_codes import MCPCodeRegistration, issue_mcp_code, exchange_mcp_code
+    from app.services.mcp_grants import MCPBinding, verify_mcp_grant
+
+    binding = MCPBinding("https://auth.example.test/", "postgres-code-test",
+                         "https://mcp.example.test/mcp")
+    registration = MCPCodeRegistration(binding, "https://client.example.test/callback")
+    verifier = secrets.token_urlsafe(48)
+    challenge = urlsafe_b64encode(sha256(verifier.encode("ascii")).digest()).rstrip(b"=").decode("ascii")
+    request = dict(registration=registration, client_id=binding.client_id,
+                   resource=binding.resource, redirect_uri=registration.redirect_uri)
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        workspace = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        browser, _ = create_auth_session(db, user, workspace_id=workspace.id)
+        workspace_id = workspace.id
+        code = issue_mcp_code(
+            db, auth=AuthContext(user=user, workspace=workspace, session=browser),
+            workspace_id=workspace_id, scopes=READ_SCOPES, code_challenge=challenge,
+            code_challenge_method="S256", **request,
+        )
+        db.commit()
+    with SessionLocal() as db:
+        _, token = exchange_mcp_code(db, code=code, code_verifier=verifier, **request)
+        db.commit()
+    with SessionLocal() as db:
+        require(verify_mcp_grant(db, token=token, binding=binding,
+                                 required_scope=TICKET_READ).workspace_id == workspace_id,
+                "MCP authorization code exchange returned the wrong workspace.")
+        try:
+            exchange_mcp_code(db, code=code, code_verifier=verifier, **request)
+        except MCPAccessDenied:
+            pass
+        else:
+            raise RuntimeError("MCP authorization code replay succeeded.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -177,6 +219,7 @@ def main() -> None:
     password = secrets.token_urlsafe(24)
     email = create_verification_identity(password)
     verify_mcp_grant_persistence(email)
+    verify_mcp_code_exchange(email)
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}

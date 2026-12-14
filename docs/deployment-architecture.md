@@ -567,3 +567,48 @@ endpoint exists. No additional migration or dependency is introduced;
 the prior MCP grants migration must be applied in a separately reviewed
 deployment before these lifecycle routes are used. No production
 migration or deployment has occurred.
+
+### Phase 2: internal authorization-code foundation (PR #46 candidate)
+
+PR #45 merged at `6bb00bf1715318d5b981bda1b373cc08968b604e`. Its
+implementation-head backend CI reported 311 passed, 4 warnings, 4
+subtests passed in 45.64 seconds; disposable PostgreSQL integration
+and the secret audit passed. The initial unrelated frontend test
+failure was cleared by rerunning the failed job. The merged commit's
+secret audit passed; post-merge Source Review CI was still running
+when this branch was created.
+
+Add an independent, digest-only authorization code table with a
+two-minute lifetime, exact registered HTTPS redirect URI, issuer,
+client, resource, user, explicit workspace, approved read scopes,
+approving browser session and canonical PKCE S256 challenge. Only
+a future trusted server-side consent adapter may call issuance.
+The internal service revalidates the live browser session and
+current workspace authorization, and never accepts identity or
+workspace overrides during exchange. The code digest and exact
+binding are checked again after taking the same user-row lock
+as lifecycle changes. Successful exchange consumes the code and
+creates the 15-minute grant in one caller-owned transaction.
+Replay, wrong verifier, expired or revoked code and invalid
+binding are rejected. Existing account/membership lifecycle
+revocation invalidates unconsumed codes as well as grants.
+
+Migration b46e137c9a21 follows c7e137a94d62; verify the single-head
+graph locally. The prior migration round-trip test remains scoped
+to its own revision. The new migration test checks code-table
+upgrade/downgrade without dropping existing grants. Thirty expected
+new tests cover the RFC 7636 S256 test vector, scope and workspace
+binding, exact callback, wrong client/resource/issuer/verifier,
+replay, expiry, session and membership changes, pending-code
+revocation, atomic rollback and migration. The disposable
+PostgreSQL verification now also exercises code exchange and replay.
+Expected backend total: 341. Local and CI verification are pending.
+
+This is an internal persistence/exchange layer, not a public OAuth
+authorization server or a completed consent workflow. Actual login,
+server-bound approval nonce/state handling, OAuth protocol response
+and error handling, supported Authlib integration, client registration,
+session-logout race review, replay-triggered token-family revocation,
+audit, cleanup and rate limits remain to be reviewed before exposure.
+No new runtime dependency, public route, production migration or
+deployment. Do not deliver code/token values until a successful commit.
