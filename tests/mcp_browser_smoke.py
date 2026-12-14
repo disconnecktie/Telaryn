@@ -145,6 +145,7 @@ def local_app(issuer, callback):
         ("GET", "/health"), ("POST", "/auth/login"), ("GET", "/auth/session"),
         ("DELETE", "/auth/session"), ("GET", "/mcp-oauth/authorize"),
         ("POST", "/mcp-oauth/decision"), ("POST", "/mcp-oauth/token"),
+        ("POST", "/mcp-oauth/resume"),
         ("POST", "/mcp-oauth/revoke"),
         ("GET", "/.well-known/oauth-authorization-server"),
     }
@@ -277,18 +278,23 @@ def exercise(issuer, callback, cert, ids, observed, headed):
                       else route.abort())
         try:
             page = context.new_page()
-            url, _, _ = new_request()
+            url, verifier, state = new_request()
             from_client(page, url)
             expect(page.get_by_role("heading", name="Sign in required")).to_be_visible()
-            print("PASS 1: unauthenticated browser denied", flush=True)
+            handoffs = [c for c in context.cookies(issuer) if c["name"] == "__Host-telaryn_mcp_handoff"]
+            require(len(handoffs) == 1 and handoffs[0]["secure"] and handoffs[0]["httpOnly"]
+                    and handoffs[0]["sameSite"] == "Strict", "Unexpected handoff cookie attributes.")
+            print("PASS 1: unauthenticated browser receives bounded login handoff", flush=True)
 
-            login(page)
+            page.get_by_label("Email").fill(OWNER)
+            page.get_by_label("Password").fill(PASSWORD)
+            page.get_by_role("button", name="Sign in and continue").click()
+            expect(page.get_by_role("heading", name="Connect to Telaryn")).to_be_visible()
+            require(not any(c["name"] == "__Host-telaryn_mcp_handoff" for c in context.cookies(issuer)),
+                    "Consumed handoff cookie was retained.")
             cookies = [c for c in context.cookies(issuer) if c["name"] == "atlas_session"]
             require(len(cookies) == 1 and cookies[0]["secure"] and cookies[0]["httpOnly"]
                     and cookies[0]["sameSite"] == "Lax", "Unexpected session cookie attributes.")
-            url, verifier, state = new_request()
-            from_client(page, url)
-            expect(page.get_by_role("heading", name="Connect to Telaryn")).to_be_visible()
             radios = page.get_by_role("radio")
             expect(radios).to_have_count(2)
             require(set(radios.evaluate_all("(nodes) => nodes.map(n => Number(n.value))")) == {alpha, bravo},
@@ -297,7 +303,7 @@ def exercise(issuer, callback, cert, ids, observed, headed):
             expect(page.get_by_text("Bravo <private test>", exact=True)).to_be_visible()
             expect(page.get_by_text("Read projects", exact=True)).to_be_visible()
             expect(page.get_by_text("Read tickets", exact=True)).to_have_count(0)
-            print("PASS 2: real login, cross-site navigation, secure cookie and filtered consent", flush=True)
+            print("PASS 2: real login handoff, secure cookies and filtered consent", flush=True)
 
             radio = page.get_by_role("radio", name="Bravo <private test>")
             radio.check()
