@@ -23,6 +23,8 @@ from sqlalchemy.orm import Session
 from app.core.time import utc_now
 from app.models.auth_session import AuthSession
 from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
+from app.models.mcp_code_grant import MCPCodeGrant
+from app.models.mcp_grant import MCPGrant
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import AuthContext
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, require_mcp_read_access
@@ -32,6 +34,10 @@ CODE_LIFETIME = timedelta(minutes=2)
 CODE_PATTERN = re.compile(r"mcc_[A-Za-z0-9_-]{64}")
 CHALLENGE_PATTERN = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 VERIFIER_PATTERN = re.compile(r"[A-Za-z0-9._~-]{43,128}")
+
+
+class MCPCodeReplay(MCPAccessDenied):
+    """Verified replay: caller MUST commit exact-grant revocation before denial."""
 
 
 def _deny():
@@ -125,7 +131,9 @@ def exchange_mcp_code(
     """Atomically consume a valid code and issue its bound grant.
 
     No requested workspace or scope overrides. Roll back the entire
-    transaction on errors, and return the raw token only after commit.
+    transaction on ordinary errors, and return the raw token only after commit.
+    MCPCodeReplay is special: commit its revocation in the dedicated request
+    transaction, then return the same invalid_grant error as other denials.
     """
     _match_request(registration, client_id=client_id, resource=resource, redirect_uri=redirect_uri)
     digest = _digest(code)
@@ -142,12 +150,28 @@ def exchange_mcp_code(
     if subject is None or not lock_mcp_grant_subject(db, user_id=subject):
         raise _deny()
     now = utc_now()
-    live_filters = (*filters, Code.consumed_at.is_(None), Code.revoked_at.is_(None),
-                    Code.issued_at <= now, Code.expires_at > now)
     row = db.execute(select(Code.id, Code.user_id, Code.workspace_id, Code.session_id,
-                            Code.scopes, Code.code_challenge).where(*live_filters)).one_or_none()
+                            Code.scopes, Code.code_challenge, Code.consumed_at,
+                            Code.revoked_at, Code.issued_at, Code.expires_at)
+                     .where(*filters)).one_or_none()
     if row is None or not compare_digest(row.code_challenge, challenge):
         raise _deny()
+    # Correct client/binding AND PKCE proof are required before replay
+    # can invalidate anything. Retain consumed codes beyond their original
+    # expiry while a linked grant may still be usable.
+    if row.consumed_at is not None:
+        linked = select(MCPCodeGrant.grant_id).where(MCPCodeGrant.code_id == row.id)
+        db.execute(update(MCPGrant).where(
+            MCPGrant.id.in_(linked),
+            MCPGrant.user_id == row.user_id, MCPGrant.workspace_id == row.workspace_id,
+            MCPGrant.issuer == binding.issuer, MCPGrant.client_id == client_id,
+            MCPGrant.resource == resource, MCPGrant.revoked_at.is_(None),
+        ).values(revoked_at=now))
+        raise MCPCodeReplay("MCP access denied.")
+    if row.revoked_at is not None or not row.issued_at <= now < row.expires_at:
+        raise _deny()
+    live_filters = (*filters, Code.consumed_at.is_(None), Code.revoked_at.is_(None),
+                    Code.issued_at <= now, Code.expires_at > now)
     _require_live_session(db, user_id=row.user_id, session_id=row.session_id, now=now)
     scopes = frozenset(row.scopes.split(" "))
     require_mcp_read_access(db, user_id=row.user_id, workspace_id=row.workspace_id,
@@ -155,5 +179,8 @@ def exchange_mcp_code(
     consumed = db.execute(update(Code).where(Code.id == row.id, *live_filters).values(consumed_at=now))
     if consumed.rowcount != 1:
         raise _deny()
-    return issue_mcp_grant(db, user_id=row.user_id, workspace_id=row.workspace_id,
-                           scopes=scopes, binding=binding)
+    grant, token = issue_mcp_grant(db, user_id=row.user_id, workspace_id=row.workspace_id,
+                                   scopes=scopes, binding=binding)
+    db.add(MCPCodeGrant(code_id=row.id, grant_id=grant.id))
+    db.flush()
+    return grant, token
