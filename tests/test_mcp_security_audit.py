@@ -43,7 +43,7 @@ def test_audit_migration_additive_and_explicit_downgrade(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "audit.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["a54e137c9a25"]
+    assert ScriptDirectory.from_config(config).get_revision("a54e137c9a25").down_revision == "f53e137c9a24"
     command.upgrade(config, "f53e137c9a24")
     engine = create_engine(url)
     try:

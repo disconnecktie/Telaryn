@@ -292,6 +292,58 @@ def verify_mcp_code_exchange(email: str) -> None:
                 "PostgreSQL credential cleanup audit count mismatch.")
 
 
+def verify_mcp_maintenance(email: str) -> None:
+    """Prove one committed due batch across independent PostgreSQL sessions."""
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from app.core.time import utc_now
+    from app.models.mcp_grant import MCPGrant
+    from app.models.mcp_login_handoff import MCPLoginHandoff
+    from app.models.mcp_maintenance_state import MCPMaintenanceState
+    from app.services.mcp_authorization import READ_SCOPES
+    from app.services.mcp_grants import MCPBinding, issue_mcp_grant
+    from app.services.mcp_maintenance_worker import _run_due_batch
+    from app.services.mcp_retention import RETENTION_GRACE
+
+    binding = MCPBinding("https://auth.example.test/", "postgres-maintenance-test",
+                         "https://mcp.example.test/mcp")
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        workspace = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        grant, _ = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                    scopes=READ_SCOPES, binding=binding)
+        grant_id = grant.id
+        grant.expires_at = utc_now() - RETENTION_GRACE - timedelta(minutes=1)
+        grant.issued_at = grant.expires_at - timedelta(minutes=15)
+        handoff = MCPLoginHandoff(handle_hash=secrets.token_hex(32),
+                                  browser_hash=secrets.token_hex(32), request_json="{}",
+                                  issuer=binding.issuer,
+                                  issued_at=utc_now() - timedelta(minutes=6),
+                                  expires_at=utc_now() - timedelta(minutes=1))
+        db.add(handoff)
+        db.flush()
+        handoff_id = handoff.id
+        db.commit()
+
+    def tick(_):
+        with SessionLocal() as db:
+            result = _run_due_batch(db, interval_seconds=60, batch_size=100)
+            db.commit()
+            return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(tick, range(2)))
+    completed = [result for result in results if result is not None]
+    require(len(completed) == 1, "Multiple PostgreSQL maintenance workers claimed the same tick.")
+    require(completed[0].credentials.grants == 1 and completed[0].handoffs == 1,
+            "PostgreSQL maintenance did not remove the expected expired artifacts.")
+    with SessionLocal() as db:
+        require(db.get(MCPGrant, grant_id) is None and db.get(MCPLoginHandoff, handoff_id) is None,
+                "PostgreSQL maintenance deletion did not persist.")
+        require(db.get(MCPMaintenanceState, 1).next_due_at > utc_now(),
+                "PostgreSQL maintenance schedule did not advance.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -300,6 +352,7 @@ def main() -> None:
     email = create_verification_identity(password)
     verify_mcp_grant_persistence(email)
     verify_mcp_code_exchange(email)
+    verify_mcp_maintenance(email)
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}

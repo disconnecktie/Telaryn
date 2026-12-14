@@ -1160,3 +1160,75 @@ Exact-head CI passed: Telaryn Private History Secret Audit (49395735870); Telary
 Refresh exact-head CI for this documentation-only commit.
 No new runtime dependency, production migration, external
 exposure, maintenance scheduler or deployment.
+
+### Phase 2: optional bounded credential maintenance worker (PR #55 candidate)
+
+PR #54 merged at `911915c1006466a13c33c49d13600825b9f82b0d`.
+Post-merge Source Review CI 49398015526 and Private History Secret
+Audit 49398015543 passed. Owner-reported 495 backend tests passed,
+4 warnings and 4 subtests passed in 176.45 seconds.
+
+Migration b55e137c9a26 follows a54e137c9a25 and seeds one
+mcp_maintenance_state row containing next_due_at and a round-robin
+user cursor. No existing credential, audit or workspace records
+are modified. A conditional UPDATE claims a due tick and holds
+the schedule-row lock through the entire bounded cleanup transaction.
+No expiring lease or unlocked interval exists between claiming
+and committing. One transaction processes at most one eligible
+existing subject, with 1-100 rows per credential artifact type
+and at most one link per removed grant; it also removes at most
+64 expired anonymous handoffs under the existing capacity lock.
+The persisted cursor advances to the processed subject and wraps
+when no larger eligible user ID exists. Candidate queries exclude
+retained code links and inconsistent cross-subject links, and
+respect the original 24-hour credential grace window. Existing
+subject locking and audit writes remain authoritative. No audit
+records or browser sessions are deleted. Anonymous handoff cleanup
+has no verified subject and does not create attributed audit events.
+
+The worker is explicitly disabled by default; configure only on
+disposable development databases:
+- MCP_MAINTENANCE_DEV_ENABLED=false (default)
+- MCP_MAINTENANCE_INTERVAL_SECONDS=60 (range 10-3600)
+- MCP_MAINTENANCE_BATCH_SIZE=100 (range 1-100 per artifact type)
+
+The independent maintenance gate also requires environment=development.
+It does not expose or require enabling OAuth routes. The application
+lifespan starts the optional worker only when enabled at startup;
+a restart is required to start it after changing that setting.
+Each tick uses a fresh session; success commits schedule, cursor,
+deletions and audit together, and failure rolls everything back.
+Concurrent instances serialize through the database, and failed
+batches remain due for retry. Worker exceptions produce sanitized
+diagnostic events (exception type only, no SQL or values); successful
+committed batches emit a completion event and attributed deletion
+counts are stored in existing audit records. Stop wakes the sleep
+immediately and waits for an in-flight transaction to finish.
+PostgreSQL uses transaction-local 5-second lock and 15-second
+statement timeouts. SQLite uses its normal busy timeout. These
+are not an absolute total shutdown deadline; connection failures
+or a hung driver can still delay shutdown. Instance clocks must
+be synchronized. Candidate selection may scan eligible indexes;
+throughput and query plans must be reviewed under real load.
+A single subject per interval deliberately bounds work, but may
+not keep up with a large backlog.
+
+Thirteen expected new SQLite tests (508 total backend tests)
+cover due gating, cursor fairness, active-record preservation,
+concurrent claims, transactional rollback, default-off and
+non-development gates, missing singleton, invalid configuration,
+worker retry/shutdown, and migration round-trip. Extend the
+disposable PostgreSQL proof to run concurrent independent
+sessions against the migrated singleton and verify one committed
+batch and persisted deletion. Existing Chromium regression
+remains unchanged. Owner-reported full backend regression at implementation head
+`ae42ae7a5c770eea7fb7d1dc2e30126823eca07a`: all 508 tests passed.
+Separate local browser output, warning counts and timings were not supplied.
+Exact-head CI passed: Telaryn Source Review CI (49399042060); Telaryn Private History Secret Audit (49399042138).
+Refresh exact-head CI for this documentation-only commit.
+
+No new runtime dependency, public endpoint, production cleanup
+activation, or deployment. Production retention, external
+alerting, ingress and dependency security review remain gates.
+Next: authoritative privacy-filtered MCP project/ticket read
+services, initially independent of the public MCP transport.
