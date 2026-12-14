@@ -469,3 +469,95 @@ def test_revocation_disabled_by_default(fixture, monkeypatch):
     assert client.post("/mcp-oauth/revoke", data={
         "client_id": CLIENT, "token": "unknown",
     }).status_code == 404
+
+
+@pytest.mark.parametrize("changes", [
+    {"client_id": "other-client"}, {"redirect_uri": CALLBACK + "/wrong"},
+    {"scope": "tickets:write"}, {"response_type": "token"},
+    {"code_challenge_method": "plain"}, {"code_challenge": "bad"},
+])
+def test_authlib_authorization_validator_rejects_invalid_protocol(changes):
+    from authlib.oauth2.rfc6749 import OAuth2Error
+    from app.services.mcp_codes import MCPCodeRegistration
+    from app.services.mcp_oauth_protocol import validate_authorization
+
+    registration = MCPCodeRegistration(MCPBinding(ISSUER, CLIENT, RESOURCE), CALLBACK)
+    with pytest.raises(OAuth2Error):
+        validate_authorization(registration, REQUEST | changes)
+
+
+def test_authlib_resolves_only_registered_read_scopes():
+    from app.services.mcp_codes import MCPCodeRegistration
+    from app.services.mcp_oauth_protocol import validate_authorization
+
+    registration = MCPCodeRegistration(MCPBinding(ISSUER, CLIENT, RESOURCE), CALLBACK)
+    assert validate_authorization(registration, REQUEST | {
+        "scope": "tickets:read projects:read",
+    }) == "projects:read tickets:read"
+
+
+def test_authlib_validation_is_read_only_even_for_replay(fixture):
+    from app.services.mcp_codes import MCPCodeRegistration
+    from app.services.mcp_oauth_protocol import validate_token
+
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    redirect = approve(browser, begin(browser), alpha)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    fields = {"grant_type": "authorization_code", "client_id": CLIENT,
+              "resource": RESOURCE, "redirect_uri": CALLBACK, "code": code,
+              "code_verifier": VERIFIER}
+    binding = MCPBinding(ISSUER, CLIENT, RESOURCE)
+    registration = MCPCodeRegistration(binding, CALLBACK)
+    with Session(engine) as db:
+        validate_token(db, registration, fields)
+        db.commit()
+        assert db.scalar(select(MCPAuthorizationCode.consumed_at)) is None
+        assert db.scalar(select(func.count()).select_from(MCPGrant)) == 0
+    response = redeem(client, code)
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    with Session(engine) as db:
+        validate_token(db, registration, fields)
+        db.commit()
+        assert verify_mcp_grant(db, token=token, binding=binding, required_scope=PROJECT_READ)
+    # Only the authoritative HTTP exchange may persist replay revocation.
+    assert redeem(client, code).json() == {"error": "invalid_grant"}
+    with Session(engine) as db, pytest.raises(MCPAccessDenied):
+        verify_mcp_grant(db, token=token, binding=binding, required_scope=PROJECT_READ)
+
+
+def test_wrong_pkce_proof_of_consumed_code_does_not_revoke(fixture):
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    redirect = approve(browser, begin(browser), alpha)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    response = redeem(client, code)
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    assert redeem(client, code, code_verifier="x"*43).json() == {"error": "invalid_grant"}
+    with Session(engine) as db:
+        assert verify_mcp_grant(db, token=token,
+            binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=PROJECT_READ)
+    assert redeem(client, code).json() == {"error": "invalid_grant"}
+    with Session(engine) as db, pytest.raises(MCPAccessDenied):
+        verify_mcp_grant(db, token=token,
+            binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=PROJECT_READ)
+
+
+def test_authlib_errors_never_supply_attacker_redirect(fixture, monkeypatch):
+    from authlib.oauth2.rfc6749 import InvalidRequestError
+
+    browser, _, engine, _ = fixture
+    login(browser)
+
+    def fail(*args):
+        raise InvalidRequestError(description="sensitive request detail",
+                                  redirect_uri="https://foreign.example.test/callback")
+
+    monkeypatch.setattr("app.api.mcp_oauth.validate_authorization", fail)
+    response = begin(browser)
+    assert response.status_code == 400
+    assert response.json() == {"error": "invalid_request"}
+    assert "location" not in response.headers
+    assert count(engine, MCPConsent) == 0
