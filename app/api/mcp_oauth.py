@@ -11,6 +11,7 @@ from html import escape
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from authlib.oauth2.rfc6749 import OAuth2Error
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
@@ -23,6 +24,7 @@ from app.models.mcp_consent import MCPConsent
 from app.services.auth import require_auth_context
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
 from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
+from app.services.mcp_oauth_protocol import validate_authorization, validate_token, validate_revocation_client
 from app.services.mcp_consent import begin_mcp_consent, decide_mcp_consent, CONSENT_LIFETIME
 from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject, revoke_mcp_grant
 
@@ -167,19 +169,28 @@ def authorize(request: Request, db: Session = Depends(get_db),
         if len(raw) > MAX_QUERY:
             raise ValueError()
         fields = _parse(raw.decode("ascii"), AUTHORIZE_FIELDS, {"ui_locales"})
-        if fields.pop("response_type") != "code":
+        if fields["response_type"] != "code":
             raise ValueError()
         locale = fields.pop("ui_locales", None)
         if locale is not None and not re.fullmatch(r"[A-Za-z0-9 -]{1,128}", locale):
             raise ValueError()
-        scopes = fields.pop("scope").split(" ")
+        scopes = fields["scope"].split(" ")
         if len(scopes) != len(set(scopes)) or not frozenset(scopes) <= READ_SCOPES:
             raise ValueError()
-        if (fields["client_id"] != registration.binding.client_id
-                or fields["resource"] != registration.binding.resource
-                or fields["redirect_uri"] != registration.redirect_uri):
+        if fields["resource"] != registration.binding.resource:
             raise ValueError()
-    except (ValueError, UnicodeError):
+        # Mandatory S256 (including canonical challenge) and explicit
+        # redirect remain enforced by the Telaryn service as well.
+        from app.services.mcp_codes import CHALLENGE_PATTERN
+        if (fields["code_challenge_method"] != "S256"
+                or not CHALLENGE_PATTERN.fullmatch(fields["code_challenge"])):
+            raise ValueError()
+        resolved = validate_authorization(registration, fields)
+        if frozenset(resolved.split(" ")) != frozenset(scopes):
+            raise ValueError()
+        fields.pop("response_type")
+        fields.pop("scope")
+    except (ValueError, UnicodeError, OAuth2Error):
         return _error()
     try:
         auth = _browser(request, db)
@@ -251,10 +262,10 @@ def token(request: Request, db: Session = Depends(get_db),
         return _error()
     try:
         fields = _parse(raw, TOKEN_FIELDS)
-        if fields.pop("grant_type") != "authorization_code":
+        if fields["grant_type"] != "authorization_code":
             return _error("unsupported_grant_type")
-        if fields["client_id"] != registration.binding.client_id:
-            return _error("invalid_client")
+        validate_token(db, registration, fields)
+        fields.pop("grant_type")
         grant, access_token = exchange_mcp_code(db, registration=registration, **fields)
         response = JSONResponse({
             "access_token": access_token, "token_type": "Bearer",
@@ -266,6 +277,10 @@ def token(request: Request, db: Session = Depends(get_db),
     except ValueError:
         db.rollback()
         return _error()
+    except OAuth2Error as error:
+        db.rollback()
+        # Do not expose library descriptions, raw values or redirect targets.
+        return _error("invalid_client" if error.error == "invalid_client" else "invalid_grant")
     except MCPCodeReplay:
         # Replay is a successful security mutation but a failed token request.
         # The dedicated request transaction must commit before returning denial.
@@ -286,14 +301,16 @@ def revoke(request: Request, db: Session = Depends(get_db),
         return _error()
     try:
         fields = _parse(raw, {"client_id", "token"}, {"token_type_hint"})
-        if fields["client_id"] != registration.binding.client_id:
-            return _error("invalid_client")
+        validate_revocation_client(registration, fields)
         if len(fields["token"]) > 2048 or len(fields.get("token_type_hint", "")) > 128:
             return _error()
         # A hint is advisory; the sole implemented credential type is access_token.
         revoke_mcp_grant(db, token=fields["token"], binding=registration.binding)
         db.commit()
         return Response(status_code=200, headers=_headers())
+    except OAuth2Error:
+        db.rollback()
+        return _error("invalid_client")
     except ValueError:
         db.rollback()
         return _error()
