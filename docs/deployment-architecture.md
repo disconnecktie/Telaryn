@@ -1083,3 +1083,75 @@ and tests ran as expected and passed. Exact local counts, timings
 and individual browser checkpoint output were not separately supplied.
 Exact-head CI passed: Telaryn Private History Secret Audit (49389113008); Telaryn Source Review CI (49389113024).
 Refresh exact-head CI for this documentation-only commit.
+
+### Phase 2: durable security audit attribution (PR #54 candidate)
+
+PR #53 merged at `65d41f8b4d1bf3839cea01dc4db74ee40eaf9c7e`;
+post-merge Source Review CI 49394330801 and Private History Secret
+Audit 49394331190 passed. Owner-reported local login handoff tests
+passed, as recorded above.
+
+Add migration a54e137c9a25 after f53e137c9a24. A separate
+mcp_security_events table records allowlisted security outcomes,
+actor kind, authenticated actor ID when applicable, affected user,
+optional workspace and registered client ID, optional internal
+consent/code/grant row references, affected row count and UTC time.
+No free-form request bodies, passwords, raw credentials, credential
+digests, PKCE values, state, callback URLs, IP addresses, session
+secrets, or workspace content. Client IDs are public registration
+identifiers from trusted configuration or persisted binding, not
+client-provided free-form descriptions. The writer accepts typed
+event and actor classifications and validates metadata bounds.
+
+The authoritative services append audit outcomes for consent
+approval/denial, code issuance, grant issuance, proof-verified
+code replay, actual independent grant revocation, subject lifecycle
+invalidation, and nonempty credential cleanup. Administrator
+account disable/reactivate and workspace role/remove operations
+attribute the authenticated administrator separately from the
+affected account. Repeated independent revocations and no-op role
+changes do not create extra events. Repeated verified replay is
+recorded with an affected count of zero if nothing was revoked.
+Maintenance records count removed artifacts including link rows.
+Public-client attribution identifies the registered client and
+credential subject, not a verified human identity or confidential
+client authentication. Internal direct issuance is classified as
+internal rather than as a client request.
+
+The event writer flushes in the caller's transaction. Credential
+mutations, audit outcomes and existing admin events commit or roll
+back together. If the audit write fails during verified replay,
+the token endpoint must not report successful durable revocation;
+the transaction rolls back and returns a server failure. The
+previously issued grant may remain valid until revocation is
+retried or it expires. Operational alerting and emergency
+invalidation procedures remain external-release gates.
+
+Security history is independent of credential retention: no foreign
+keys cascade from credential, user or workspace records into the
+audit table. Numeric references are historical snapshots and are
+not globally unique correlation identifiers (SQLite can reuse
+deleted row IDs). The table has no application read/update/delete
+endpoint; it is not a tamper-proof external audit sink. Explicit
+schema downgrade destroys these events, so archive and authorize
+before operational downgrade. No automatic audit deletion policy
+is established. Final access controls, retention, storage capacity,
+abuse limits, external audit/alert delivery, and privacy review
+are required before production. Unauthenticated/malformed requests,
+wrong proof, unsuccessful consent attempts, browser login failures
+and ordinary bearer reads are not persisted by this increment;
+future ingress and tool-call auditing must cover the appropriate
+events without trusting unauthenticated identity claims.
+
+Fourteen additional expected backend cases (495 total) cover
+HTTP attribution and absence of secret fields, denial/revocation,
+audit failure rollback, cleanup history and rollback on both
+SQLite FK settings, administrator attribution, invalid metadata,
+and additive migration/downgrade. Historical migration-only tests
+temporarily stub the audit writer solely when seeding credentials
+in a schema that predates it; current-schema tests use the real
+writer. Extend the disposable PostgreSQL smoke to verify committed
+audit outcomes survive credential deletion. Existing browser
+regression remains unchanged. Local and CI execution pending.
+No new runtime dependency, production migration, external
+exposure, maintenance scheduler or deployment.
