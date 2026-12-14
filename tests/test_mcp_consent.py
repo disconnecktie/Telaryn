@@ -238,12 +238,12 @@ def test_consent_migration_is_additive(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "consent.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["d47e137c9a22"]
+    assert ScriptDirectory.from_config(config).get_revision("d47e137c9a22").down_revision == "b46e137c9a21"
     command.upgrade(config, "b46e137c9a21")
     engine = create_engine(url)
     try:
         assert "mcp_consents" not in inspect(engine).get_table_names()
-        command.upgrade(config, "head")
+        command.upgrade(config, "d47e137c9a22")
         assert "mcp_consents" in inspect(engine).get_table_names()
         with Session(engine) as db:
             user = db.scalar(select(User))
@@ -257,7 +257,7 @@ def test_consent_migration_is_additive(tmp_path, monkeypatch):
         tables = inspect(engine).get_table_names()
         assert "mcp_consents" not in tables
         assert "mcp_authorization_codes" in tables and "mcp_grants" in tables
-        command.upgrade(config, "head")
+        command.upgrade(config, "d47e137c9a22")
         with Session(engine) as db:
             assert db.scalar(select(func.count()).select_from(MCPConsent)) == 0
     finally:
