@@ -46,7 +46,7 @@ def _origin(url):
 def _registration(request: Request):
     """Fail closed unless explicitly configured for an HTTPS development host."""
     if not settings.mcp_oauth_dev_enabled or settings.environment != "development":
-        raise HTTPException(status_code=404, detail="Not found.")
+        raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
     try:
         issuer = settings.mcp_oauth_issuer
         registration = MCPCodeRegistration(
@@ -262,3 +262,20 @@ def token(request: Request, db: Session = Depends(get_db),
     except MCPAccessDenied:
         db.rollback()
         return _error("invalid_grant")
+
+
+@router.get("/.well-known/oauth-authorization-server")
+def metadata(registration: MCPCodeRegistration = Depends(_registration)):
+    """Development authorization-server discovery only; no MCP resource claim."""
+    issuer = registration.binding.issuer
+    return JSONResponse({
+        "issuer": issuer,
+        "authorization_endpoint": issuer + "/mcp-oauth/authorize",
+        "token_endpoint": issuer + "/mcp-oauth/token",
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": sorted(READ_SCOPES),
+    }, headers=_headers())
