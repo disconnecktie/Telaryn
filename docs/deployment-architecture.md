@@ -747,7 +747,19 @@ Cover default-off and environment/host gates, login, escaped and
 filtered choices, exact consent and token flow, denial, replay,
 headers, request pollution/size, CSRF, cross-session denial,
 registration and PKCE mismatch, scope escalation, rate bound,
-and token transport. Local and CI execution are pending.
+and token transport.
+Initial local HTTP execution at `b08f8b0bc535a7f62ccb833b39107d55e892104c`
+reported 14 passed and 32 failures at the shared login fixture (HTTP
+422). The fixture used reserved .test email addresses rejected by the
+existing EmailStr login validation. Test-only correction
+`3421c280d6e123ce477606e69447cb00124a00df` changes synthetic login
+addresses to example.com; application security controls are unchanged.
+Owner-reported verification of the corrected revision: 46 targeted
+HTTP tests passed in 17.32 seconds; full backend suite 418 passed,
+4 warnings and 4 subtests passed in 134.43 seconds. The warnings are
+existing SQLite datetime adapter deprecations in workspace migration
+tests. Exact-head CI passed: Telaryn Source Review CI (49314926007); Telaryn Private History Secret Audit (49314925626).
+Refresh exact-head CI for this documentation-only commit.
 
 This is not a standards-complete authorization server or a
 production-ready Authlib integration. Automatic login handoff,
