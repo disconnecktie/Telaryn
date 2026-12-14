@@ -998,7 +998,11 @@ validation before consumption and during replay; wrong verifier
 cannot revoke a consumed code's token; and library errors cannot
 provide redirect targets or disclose details. Existing real Chromium,
 PostgreSQL, retention, lifecycle and full backend checks remain in
-place. Local and CI execution pending.
+place. Owner-reported local verification at implementation head
+`9a5932cfa28cc81dfd26bd0445b6220bb9838c46`: all tests passed
+successfully. Exact local test counts, timings and separate dependency
+check output were not supplied. Exact-head CI passed: Telaryn Private History Secret Audit (49341640965); Telaryn Source Review CI (49341641095).
+Refresh exact-head CI for this documentation-only commit.
 
 Run `python -m pip install -r requirements-dev.txt`,
 `python -m pip check`, `python scripts/audit_python_licenses.py`,
