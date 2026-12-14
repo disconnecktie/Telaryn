@@ -23,7 +23,7 @@ from app.db.session import get_db
 from app.models.mcp_consent import MCPConsent
 from app.services.auth import require_auth_context
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
-from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
+from app.services.mcp_codes import CHALLENGE_PATTERN, MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
 from app.services.mcp_oauth_protocol import validate_authorization, validate_token, validate_revocation_client
 from app.services.mcp_consent import begin_mcp_consent, decide_mcp_consent, CONSENT_LIFETIME
 from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject, revoke_mcp_grant
@@ -181,7 +181,6 @@ def authorize(request: Request, db: Session = Depends(get_db),
             raise ValueError()
         # Mandatory S256 (including canonical challenge) and explicit
         # redirect remain enforced by the Telaryn service as well.
-        from app.services.mcp_codes import CHALLENGE_PATTERN
         if (fields["code_challenge_method"] != "S256"
                 or not CHALLENGE_PATTERN.fullmatch(fields["code_challenge"])):
             raise ValueError()
