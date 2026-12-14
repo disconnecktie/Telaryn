@@ -1152,6 +1152,11 @@ temporarily stub the audit writer solely when seeding credentials
 in a schema that predates it; current-schema tests use the real
 writer. Extend the disposable PostgreSQL smoke to verify committed
 audit outcomes survive credential deletion. Existing browser
-regression remains unchanged. Local and CI execution pending.
+regression remains unchanged. Owner-reported full backend regression at implementation head
+`0d04ac0d23053682b64a05bafcd839840b2df56a`: 495 passed,
+4 warnings, 4 subtests passed in 176.45 seconds. Separate local
+browser smoke output and targeted timings were not supplied.
+Exact-head CI passed: Telaryn Private History Secret Audit (49395735870); Telaryn Source Review CI (49395735801).
+Refresh exact-head CI for this documentation-only commit.
 No new runtime dependency, production migration, external
 exposure, maintenance scheduler or deployment.
