@@ -99,6 +99,11 @@ class Settings(BaseSettings):
     mcp_oauth_client_id: str = ""
     mcp_oauth_redirect_uri: str = ""
 
+    # Independent development-only maintenance gate. No public API.
+    mcp_maintenance_dev_enabled: bool = False
+    mcp_maintenance_interval_seconds: int = Field(default=60, ge=10, le=3600)
+    mcp_maintenance_batch_size: int = Field(default=100, ge=1, le=100)
+
     workspace_mode: str = "personal"
     ai_provider: str = "none"
     auth_provider: str = "local"
