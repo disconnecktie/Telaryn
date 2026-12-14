@@ -40,6 +40,7 @@ from app.services.workspaces import (
     request_workspace,
     require_active_project,
     require_workspace_project,
+    workspace_project_statement,
 )
 
 router = APIRouter(prefix="/projects", tags=["Projects"])
@@ -139,7 +140,7 @@ def list_projects(
     auth: AuthContext = Depends(require_auth_context),
 ):
     workspace = request_workspace(db, auth)
-    statement = select(Project).where(Project.workspace_id == workspace.id)
+    statement = workspace_project_statement(workspace.id)
     if not include_archived:
         statement = statement.where(Project.archived_at.is_(None))
     return db.scalars(statement.order_by(Project.created_at.desc())).all()
@@ -154,10 +155,7 @@ def get_project_by_public_id(
     """Resolve a shared Project reference only inside the caller's workspace."""
     workspace = request_workspace(db, auth)
     project = db.scalar(
-        select(Project).where(
-            Project.public_id == public_id,
-            Project.workspace_id == workspace.id,
-        )
+        workspace_project_statement(workspace.id).where(Project.public_id == public_id)
     )
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
