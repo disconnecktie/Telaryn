@@ -829,6 +829,14 @@ with correct Origin, origin-only Referer and exact callback;
 independent token exchange with replay denial, exact workspace and
 scope verification; and real denial even with a selected radio.
 No application routes, migration, production configuration or
-runtime dependency change. Local and CI browser execution have
-not yet been verified. This is a development adapter test, not a
+runtime dependency change. Owner-reported Windows local verification
+at implementation head `627d991ad4249fc6b62105e59d651dbba0b4552a`:
+all five headless Chromium checkpoints passed, including fresh SQLite
+migration through d47e137c9a22, real cookie login and form submission,
+independent TLS-verified code exchange, replay rejection and scope
+binding, denial, and reported temporary-file cleanup. Full backend
+regression: 418 passed, 4 warnings and 4 subtests passed in 126.91
+seconds. Warnings are the existing SQLite datetime adapter
+notices in workspace migration tests. Exact-head CI passed: Telaryn Source Review CI (49320056682); Telaryn Private History Secret Audit (49320056662).
+Refresh exact-head CI for this documentation-only commit. This is a development adapter test, not a
 production protocol sign-off. No public exposure or deployment.
