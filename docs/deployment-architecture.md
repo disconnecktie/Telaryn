@@ -659,8 +659,16 @@ denied requests, filtered workspace choices, frozen bindings,
 malformed requests, cross-user/session access, nonce and decision
 validation, expiry, lifecycle revocation, rollback and migration.
 Disposable PostgreSQL integration now exercises the persisted
-consent-to-code-to-grant flow across separate sessions. Local and CI
-verification remain pending.
+consent-to-code-to-grant flow across separate sessions.
+Owner-reported local verification at implementation head
+`971660ea554a1f8921707ffa36d700a9e25c284e`: 31 targeted consent tests
+passed in 8.53 seconds; full backend suite 372 passed, 4 warnings,
+4 subtests passed in 132.52 seconds. The four warnings are existing
+SQLite datetime adapter deprecations in workspace migration tests.
+The successful consent migration test verifies the single-head graph
+and the disposable upgrade/downgrade round trip.
+Exact-head CI passed: Telaryn Source Review CI (49277017096); Telaryn Private History Secret Audit (49277017172).
+Refresh exact-head CI for this documentation-only commit.
 
 This increment implements the internal authenticated consent state
 machine, not the browser page, login handoff or OAuth HTTP adapter.
