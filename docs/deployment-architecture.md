@@ -1077,4 +1077,9 @@ handoff slots temporarily. No public exposure, production migration,
 gateway change, frontend integration, scheduler or deployment.
 Full conformance, real deployment routing and login abuse review,
 dependency audit and durable audit attribution remain open.
-Local and CI execution pending.
+Owner-reported local verification at implementation head
+`013f099da5563b13e1ecc41622c2c16d749ecfbb`: all requested checks
+and tests ran as expected and passed. Exact local counts, timings
+and individual browser checkpoint output were not separately supplied.
+Exact-head CI passed: Telaryn Private History Secret Audit (49389113008); Telaryn Source Review CI (49389113024).
+Refresh exact-head CI for this documentation-only commit.
