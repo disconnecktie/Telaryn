@@ -1,0 +1,3 @@
+# Optional browser smoke dependencies, never installed by the runtime image.
+-r ../requirements-dev.txt
+playwright==1.66.0
