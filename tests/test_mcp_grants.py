@@ -223,7 +223,11 @@ def test_additive_migration_and_downgrade(tmp_path, monkeypatch):
             user = db.scalar(select(User))
             member = db.scalar(select(WorkspaceMembership).where(WorkspaceMembership.user_id == user.id))
             ids = (user.id, member.workspace_id)
-            _, token = issue(db, ids)
+            # Historical schema predates the audit table. Exercise the old
+            # credential schema only; current audit behavior is tested separately.
+            with monkeypatch.context() as legacy:
+                legacy.setattr("app.services.mcp_grants.record_mcp_security_event", lambda *a, **k: None)
+                _, token = issue(db, ids)
             db.commit()
             assert verify(db, token).workspace_id == ids[1]
         command.downgrade(config, "a116b010c005")
