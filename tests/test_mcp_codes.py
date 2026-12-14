@@ -223,13 +223,13 @@ def test_code_migration_is_additive(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "code-migration.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["b46e137c9a21"]
+    assert ScriptDirectory.from_config(config).get_revision("b46e137c9a21").down_revision == "c7e137a94d62"
     command.upgrade(config, "c7e137a94d62")
     engine = create_engine(url)
     try:
         assert "mcp_grants" in inspect(engine).get_table_names()
         assert "mcp_authorization_codes" not in inspect(engine).get_table_names()
-        command.upgrade(config, "head")
+        command.upgrade(config, "b46e137c9a21")
         assert "mcp_authorization_codes" in inspect(engine).get_table_names()
         with Session(engine) as db:
             user = db.scalar(select(User))
