@@ -189,6 +189,9 @@ def test_http_consent_exchange_and_replay(fixture):
             verify_mcp_grant(db, token=token["access_token"],
                 binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=TICKET_READ)
     assert redeem(client, code).json() == {"error": "invalid_grant"}
+    with Session(engine) as db, pytest.raises(MCPAccessDenied):
+        verify_mcp_grant(db, token=token["access_token"],
+            binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=PROJECT_READ)
     assert approve(browser, page, bravo).status_code == 400
     assert count(engine, MCPGrant) == 1
 
@@ -229,6 +232,8 @@ def test_default_settings_and_discovery(fixture):
     assert metadata.status_code == 200
     assert metadata.json()["authorization_endpoint"] == ISSUER + AUTHORIZE
     assert metadata.json()["token_endpoint"] == ISSUER + TOKEN
+    assert metadata.json()["revocation_endpoint"] == ISSUER + "/mcp-oauth/revoke"
+    assert metadata.json()["revocation_endpoint_auth_methods_supported"] == ["none"]
     assert metadata.json()["code_challenge_methods_supported"] == ["S256"]
     assert metadata.json()["token_endpoint_auth_methods_supported"] == ["none"]
     assert browser.get("/mcp").status_code == 404
