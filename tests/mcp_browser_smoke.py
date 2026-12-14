@@ -145,6 +145,7 @@ def local_app(issuer, callback):
         ("GET", "/health"), ("POST", "/auth/login"), ("GET", "/auth/session"),
         ("DELETE", "/auth/session"), ("GET", "/mcp-oauth/authorize"),
         ("POST", "/mcp-oauth/decision"), ("POST", "/mcp-oauth/token"),
+        ("POST", "/mcp-oauth/revoke"),
         ("GET", "/.well-known/oauth-authorization-server"),
     }
     login_page = """<!doctype html><html lang="en"><title>Disposable test login</title>
@@ -319,9 +320,6 @@ def exercise(issuer, callback, cert, ids, observed, headed):
                 token = token_response.json()
                 require(token["scope"] == PROJECT_READ and token["expires_in"] == 900
                         and token["token_type"] == "Bearer", "Unexpected token metadata.")
-                replay = client.post(issuer + "/mcp-oauth/token", data=data)
-                require(replay.status_code == 400 and replay.json() == {"error": "invalid_grant"},
-                        "Authorization-code replay not rejected.")
             with SessionLocal() as db:
                 binding = MCPBinding(issuer, CLIENT, resource)
                 principal = verify_mcp_grant(db, token=token["access_token"], binding=binding,
@@ -336,7 +334,20 @@ def exercise(issuer, callback, cert, ids, observed, headed):
                     raise SmokeFailure("Grant scope escalation succeeded.")
                 require(db.scalar(select(func.count()).select_from(MCPGrant)) == 1,
                         "Unexpected grant count.")
-            print("PASS 4: independent TLS-verified exchange, replay rejection and scope binding", flush=True)
+            with httpx.Client(verify=ssl.create_default_context(cafile=str(cert)),
+                              trust_env=False, timeout=10) as client:
+                replay = client.post(issuer + "/mcp-oauth/token", data=data)
+                require(replay.status_code == 400 and replay.json() == {"error": "invalid_grant"},
+                        "Authorization-code replay not rejected.")
+            with SessionLocal() as db:
+                try:
+                    verify_mcp_grant(db, token=token["access_token"], binding=binding,
+                                     required_scope=PROJECT_READ)
+                except MCPAccessDenied:
+                    pass
+                else:
+                    raise SmokeFailure("Replay-linked grant remained usable.")
+            print("PASS 4: independent TLS exchange, scope binding and durable replay revocation", flush=True)
 
             url, _, state = new_request()
             from_client(page, url)
