@@ -51,6 +51,18 @@ classifications:
 - `certifi==2026.7.22`: MPL-2.0 per installed metadata; [upstream license](https://github.com/certifi/python-certifi/blob/master/LICENSE).
 - `tqdm==4.70.0`: MPL-2.0 AND MIT per installed metadata; [upstream license and attribution](https://tqdm.github.io/licence/).
 
+### Authlib protocol validation addition (14 December 2026)
+
+The development MCP OAuth adapter now imports `Authlib==1.9.11`
+from the runtime requirements. Upstream release metadata and source
+declare BSD-3-Clause; see the [pinned release](https://pypi.org/project/Authlib/1.9.11/)
+and [upstream source](https://github.com/authlib/authlib/tree/9e8ec0f504b02c5f27f599f83da5438409176369).
+The earlier 62-package inventory is historical, not the current
+dependency count. Authlib depends on cryptography and joserfc;
+inventory resolved transitive versions and preserve upstream notices
+before distribution. This is a metadata/source review, not a
+vulnerability audit or redistribution approval.
+
 ### Upstream license-text and distribution-scope review (10 November 2026)
 
 An initial upstream-source check supports the three license classifications above:
