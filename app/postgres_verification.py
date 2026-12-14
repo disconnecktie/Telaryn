@@ -272,6 +272,24 @@ def verify_mcp_code_exchange(email: str) -> None:
                 "Retention left an expired credential or linkage.")
         require(db.get(AuthSession, session_id).revoked_at is None,
                 "Retention changed the browser session.")
+        from app.models.mcp_security_event import MCPSecurityEvent
+        events = list(db.scalars(select(MCPSecurityEvent).where(
+            MCPSecurityEvent.subject_user_id == user_id,
+            MCPSecurityEvent.client_id == binding.client_id,
+        ).order_by(MCPSecurityEvent.id)))
+        require([event.event for event in events] == [
+            "consent_approved", "code_issued", "grant_issued", "code_replay",
+        ], "PostgreSQL audit history did not survive credential cleanup.")
+        require(events[0].actor_user_id == user_id and events[2].actor_user_id is None,
+                "PostgreSQL audit actor attribution mismatch.")
+        require(events[2].grant_id == grant_id and events[3].code_id == code_id,
+                "PostgreSQL audit credential references mismatch.")
+        cleanup = db.scalar(select(MCPSecurityEvent).where(
+            MCPSecurityEvent.subject_user_id == user_id,
+            MCPSecurityEvent.event == "credential_cleanup",
+        ))
+        require(cleanup is not None and cleanup.affected_count == 3,
+                "PostgreSQL credential cleanup audit count mismatch.")
 
 
 def main() -> None:
