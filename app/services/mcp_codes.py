@@ -84,7 +84,7 @@ def _require_live_session(db, *, user_id, session_id, now):
     ).where(
         AuthSession.id == session_id, AuthSession.user_id == user_id,
         AuthSession.revoked_at.is_(None), AuthSession.expires_at > now,
-    ))
+    ).with_for_update(of=AuthSession))
     if live is None:
         raise _deny()
 

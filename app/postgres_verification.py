@@ -176,7 +176,8 @@ def verify_mcp_code_exchange(email: str) -> None:
     from hashlib import sha256
     from app.services.auth import AuthContext, create_auth_session
     from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
-    from app.services.mcp_codes import MCPCodeRegistration, issue_mcp_code, exchange_mcp_code
+    from app.services.mcp_codes import MCPCodeRegistration, exchange_mcp_code
+    from app.services.mcp_consent import begin_mcp_consent, read_mcp_consent, decide_mcp_consent
     from app.services.mcp_grants import MCPBinding, verify_mcp_grant
 
     binding = MCPBinding("https://auth.example.test/", "postgres-code-test",
@@ -191,11 +192,27 @@ def verify_mcp_code_exchange(email: str) -> None:
         workspace = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
         browser, _ = create_auth_session(db, user, workspace_id=workspace.id)
         workspace_id = workspace.id
-        code = issue_mcp_code(
+        started = begin_mcp_consent(
             db, auth=AuthContext(user=user, workspace=workspace, session=browser),
-            workspace_id=workspace_id, scopes=READ_SCOPES, code_challenge=challenge,
+            scopes=READ_SCOPES, state="postgres-consent-state", code_challenge=challenge,
             code_challenge_method="S256", **request,
         )
+        user_id, session_id = user.id, browser.id
+        db.commit()
+    with SessionLocal() as db:
+        from app.models.auth_session import AuthSession
+        auth = AuthContext(user=db.get(User, user_id), workspace=db.get(Workspace, workspace_id),
+                           session=db.get(AuthSession, session_id))
+        view = read_mcp_consent(db, auth=auth, registration=registration, handle=started.handle)
+        require(workspace_id in {item.id for item in view.workspaces},
+                "MCP consent did not display the authorized workspace.")
+        result = decide_mcp_consent(
+            db, auth=auth, registration=registration, handle=started.handle,
+            csrf=started.csrf, decision="approve", workspace_id=workspace_id,
+        )
+        require(result.state == "postgres-consent-state" and result.code is not None,
+                "MCP consent did not return the bound authorization result.")
+        code = result.code
         db.commit()
     with SessionLocal() as db:
         _, token = exchange_mcp_code(db, code=code, code_verifier=verifier, **request)

@@ -602,7 +602,17 @@ binding, exact callback, wrong client/resource/issuer/verifier,
 replay, expiry, session and membership changes, pending-code
 revocation, atomic rollback and migration. The disposable
 PostgreSQL verification now also exercises code exchange and replay.
-Expected backend total: 341. Local and CI verification are pending.
+Owner-reported local verification at implementation head
+`7688bc9e41d08e00e6992658288ee2c65d11789a`: single Alembic head
+`b46e137c9a21`, 341 passed, 4 warnings and 4 subtests passed in
+117.05 seconds. Warnings are the existing SQLite datetime adapter
+notices in workspace migration tests. Exact-head CI passed (Source
+Review 49191554818; Private History Secret Audit 49191554864); backend
+CI reported 341 passed, 4 warnings and 4 subtests in 28.58 seconds.
+PR #45 post-merge Source Review CI 49191214595 passed. PR #46 merged at
+`27c97febb7de5bb2801481d00d9b31b70252624a`; both post-merge checks
+passed (Source Review 49275629091; Private History Secret Audit
+49275629059).
 
 This is an internal persistence/exchange layer, not a public OAuth
 authorization server or a completed consent workflow. Actual login,
@@ -612,3 +622,65 @@ session-logout race review, replay-triggered token-family revocation,
 audit, cleanup and rate limits remain to be reviewed before exposure.
 No new runtime dependency, public route, production migration or
 deployment. Do not deliver code/token values until a successful commit.
+
+### Phase 2: authenticated consent transaction (PR #47 candidate)
+
+Persist a five-minute pending consent transaction only after the
+existing browser identity has been verified. Bind it to the exact
+user and browser session, server-owned registration, issuer, client,
+resource, HTTPS callback, requested read scopes, bounded client OAuth
+state and S256 challenge. Return separate random 384-bit handle and
+CSRF nonce once; persist only their SHA-256 digests. The view contains
+eligible workspace names and IDs, the configured client/resource and
+the frozen scopes; it never exposes another user's workspace. No
+workspace is selected implicitly. OAuth state is retained for the
+eventual exact redirect, not used as the server's CSRF credential.
+
+Approval requires the original live browser session, both secrets
+and explicit currently permitted workspace. Denial requires the same
+binding and nonce with no workspace selection. A terminal decision
+cannot be replayed. Approval and code creation share one transaction;
+a rolled-back decision produces no redeemable code. Return the
+frozen redirect/state and code or access_denied only after commit.
+Do not accept callback, scope, challenge, identity or state overrides
+on the decision operation. The existing lifecycle revocation now
+invalidates all pending consent for the affected user, even on a
+workspace-specific change, because an unapproved request has not yet
+selected a workspace. Established codes and grants retain the prior
+workspace-scoped revocation semantics. Live session lookup takes a
+PostgreSQL row lock to serialize against session revocation; SQLite
+uses the existing subject writer lock.
+
+Migration d47e137c9a22 follows verified b46e137c9a21. Prior migration
+round-trip tests target their own revisions, while the new test
+checks the current single head and consent table round-trip.
+Expected 31 new local cases (372 backend total) covering approved and
+denied requests, filtered workspace choices, frozen bindings,
+malformed requests, cross-user/session access, nonce and decision
+validation, expiry, lifecycle revocation, rollback and migration.
+Disposable PostgreSQL integration now exercises the persisted
+consent-to-code-to-grant flow across separate sessions.
+Owner-reported local verification at implementation head
+`971660ea554a1f8921707ffa36d700a9e25c284e`: 31 targeted consent tests
+passed in 8.53 seconds; full backend suite 372 passed, 4 warnings,
+4 subtests passed in 132.52 seconds. The four warnings are existing
+SQLite datetime adapter deprecations in workspace migration tests.
+The successful consent migration test verifies the single-head graph
+and the disposable upgrade/downgrade round trip.
+Exact-head CI passed: Telaryn Source Review CI (49277017096); Telaryn Private History Secret Audit (49277017172).
+Refresh exact-head CI for this documentation-only commit.
+
+This increment implements the internal authenticated consent state
+machine, not the browser page, login handoff or OAuth HTTP adapter.
+The future adapter must resolve registration from trusted server
+configuration; authenticate the real browser cookie; keep the raw
+handle and CSRF nonce out of logs and URLs; render escaped values;
+enforce exact Origin, POST-only decisions, no-store and appropriate
+referrer policy; never issue a redirect to an unvalidated callback;
+and commit before delivery. A new pending request is required if the
+original nonce is lost; do not recover it from its digest. Do not
+present the client ID as an independently verified organization name.
+Protocol integration, bounded pending-request creation/cleanup, audit,
+replay-family revocation and concurrency testing remain external-use
+gates. No public route, new runtime dependency, live database migration
+or deployment in this increment.
