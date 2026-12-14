@@ -17,6 +17,7 @@ from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import hash_password
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_security_event import MCPSecurityEvent
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
 from app.services.mcp_grants import (
     MCPBinding, issue_mcp_grant, verify_mcp_grant,
@@ -313,5 +314,31 @@ def test_mcp_lifecycle_rollback_preserves_grant_and_account(monkeypatch):
         db.rollback()
         assert db.get(User, user_id).account_status == "active"
         assert verify_lifecycle_grant(db, raw).user_id == user_id
+    finally:
+        teardown(engine, db)
+
+
+def test_mcp_audit_identifies_administrator_separately_from_subject(monkeypatch):
+    engine, db, admin, member, client, _ = setup(monkeypatch)
+    try:
+        login(client, admin.email)
+        workspace = db.query(Workspace).one()
+        _, token = issue_lifecycle_grant(db, member, workspace)
+        base = f"/user-management/users/{member.id}"
+        assert client.post(base + "/disable", headers=ORIGIN, json={"confirmed": True}).status_code == 200
+        assert client.post(base + "/reactivate", headers=ORIGIN, json={"confirmed": True}).status_code == 200
+        path = base + f"/workspaces/{workspace.id}"
+        for _ in range(2):
+            assert client.patch(path, headers=ORIGIN, json={"confirmed": True, "role": "member"}).status_code == 200
+        assert client.request("DELETE", path, headers=ORIGIN, json={"confirmed": True}).status_code == 200
+        events = db.query(MCPSecurityEvent).filter_by(actor_kind="administrator").order_by(MCPSecurityEvent.id).all()
+        assert [e.event for e in events] == [
+            "account_disabled", "account_reactivated", "workspace_role_changed", "workspace_membership_removed",
+        ]
+        assert all(e.actor_user_id == admin.id and e.subject_user_id == member.id for e in events)
+        assert [e.workspace_id for e in events] == [None, None, workspace.id, workspace.id]
+        assert [e.affected_count for e in events] == [1, 0, 0, 0]
+        with pytest.raises(MCPAccessDenied):
+            verify_lifecycle_grant(db, token)
     finally:
         teardown(engine, db)
