@@ -17,6 +17,7 @@ from app.main import app
 from app.models.mcp_authorization_code import MCPAuthorizationCode
 from app.models.mcp_consent import MCPConsent
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_security_event import MCPSecurityEvent
 from app.models.mcp_login_handoff import MCPLoginHandoff, MCPLoginHandoffLimit
 from app.services.mcp_login_handoff import COOKIE_NAME, MAX_HANDOFFS
 from app.models.user import User
@@ -728,3 +729,105 @@ def test_handoff_migration_roundtrip(tmp_path, monkeypatch):
             assert db.get(MCPLoginHandoffLimit, 1) is not None
     finally:
         engine.dispose()
+
+
+def audit_rows(db):
+    return list(db.scalars(select(MCPSecurityEvent).order_by(MCPSecurityEvent.id)))
+
+
+def test_security_audit_http_attribution_and_secret_exclusion(fixture):
+    browser, client, engine, (_, bravo, *_) = fixture
+    login(browser)
+    page = begin(browser)
+    secrets = list(ConsentHTML(page.text).hidden.values())
+    redirect = approve(browser, page, bravo)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    response = redeem(client, code)
+    assert response.status_code == 200
+    token = response.json()["access_token"]
+    assert redeem(client, code, code_verifier="x"*43).status_code == 400
+    with Session(engine) as db:
+        events = audit_rows(db)
+        assert [e.event for e in events] == ["consent_approved", "code_issued", "grant_issued"]
+        owner = db.scalar(select(User.id).where(User.email == "oauth-owner@example.com"))
+        assert all(e.subject_user_id == owner and e.workspace_id == bravo for e in events)
+        assert all(e.client_id == CLIENT for e in events)
+        assert [(e.actor_kind, e.actor_user_id) for e in events] == [
+            ("browser_user", owner), ("browser_user", owner), ("public_client", None)]
+        assert events[0].consent_id is not None
+        assert events[1].code_id == events[2].code_id
+        assert events[2].grant_id is not None
+        # Persisted fields, not arbitrary request payloads or credential hashes.
+        stored = repr([{c.name: getattr(e, c.name) for c in MCPSecurityEvent.__table__.columns}
+                       for e in events])
+        assert all(secret not in stored for secret in [
+            *secrets, code, token, VERIFIER, CHALLENGE, STATE, PASSWORD, CALLBACK,
+            browser.cookies.get(settings.session_cookie_name),
+        ])
+    assert redeem(client, code).json() == {"error": "invalid_grant"}
+    assert redeem(client, code).json() == {"error": "invalid_grant"}
+    with Session(engine) as db:
+        events = audit_rows(db)
+        assert [e.event for e in events][-2:] == ["code_replay", "code_replay"]
+        assert [e.affected_count for e in events][-2:] == [1, 0]
+        assert events[-1].grant_id == events[2].grant_id
+        assert events[-1].actor_user_id is None
+        assert db.get(MCPGrant, events[2].grant_id).revoked_at is not None
+
+
+def test_denial_and_explicit_revocation_audit_are_distinct(fixture):
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    page = begin(browser)
+    denied = browser.post(DECISION, data=ConsentHTML(page.text).hidden | {"decision": "deny"},
+                          headers=ORIGIN, follow_redirects=False)
+    assert denied.status_code == 303
+    assert count(engine, MCPGrant) == 0
+    redirect = approve(browser, begin(browser), alpha)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    token = redeem(client, code).json()["access_token"]
+    for raw in ("unknown", token, token):
+        assert client.post("/mcp-oauth/revoke", data={"client_id": CLIENT, "token": raw}).status_code == 200
+    with Session(engine) as db:
+        events = audit_rows(db)
+        assert [e.event for e in events] == ["consent_denied", "consent_approved",
+                                            "code_issued", "grant_issued", "grant_revoked"]
+        assert events[0].workspace_id is None and events[0].consent_id is not None
+        assert events[-1].grant_id == events[-2].grant_id
+        assert events[-1].actor_kind == "public_client" and events[-1].actor_user_id is None
+
+
+def test_audit_failure_rolls_back_consent_and_code(fixture, monkeypatch):
+    browser, _, engine, (alpha, *_) = fixture
+    login(browser)
+    page = begin(browser)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Synthetic audit write failure.")
+
+    monkeypatch.setattr("app.services.mcp_codes.record_mcp_security_event", fail)
+    response = approve(browser, page, alpha)
+    assert response.status_code == 500
+    with Session(engine) as db:
+        assert db.scalar(select(MCPConsent.status)) == "pending"
+        assert not audit_rows(db)
+    assert count(engine, MCPAuthorizationCode) == 0
+    assert count(engine, MCPGrant) == 0
+
+
+def test_audit_failure_rolls_back_replay_revocation(fixture, monkeypatch):
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    redirect = approve(browser, begin(browser), alpha)
+    code = parse_qs(urlsplit(redirect.headers["location"]).query)["code"][0]
+    token = redeem(client, code).json()["access_token"]
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Synthetic audit write failure.")
+
+    monkeypatch.setattr("app.services.mcp_codes.record_mcp_security_event", fail)
+    assert redeem(client, code).status_code == 500
+    with Session(engine) as db:
+        assert len(audit_rows(db)) == 3
+        assert verify_mcp_grant(db, token=token, binding=MCPBinding(ISSUER, CLIENT, RESOURCE),
+                                required_scope=PROJECT_READ)
