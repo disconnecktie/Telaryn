@@ -11,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.ai_reviews import router as ai_reviews_router
 from app.api.auth import router as auth_router
+from app.api.mcp_oauth import router as mcp_oauth_router, _headers as mcp_oauth_headers
 from app.api.access_requests import router as access_requests_router
 from app.api.ai_drafts import router as ai_drafts_router
 from app.api.acceptance_criteria import router as acceptance_criteria_router
@@ -154,12 +155,24 @@ async def diagnostic_boundary(request: Request, call_next):
     )
     return response
 
+@app.middleware("http")
+async def protect_mcp_oauth_responses(request: Request, call_next):
+    """Apply no-store and document protections even to middleware errors."""
+    response = await call_next(request)
+    if (request.url.path.startswith("/mcp-oauth/")
+            or request.url.path == "/.well-known/oauth-authorization-server"):
+        for name, value in mcp_oauth_headers().items():
+            response.headers.setdefault(name, value)
+    return response
+
+
 # Pure ASGI observer wraps the existing HTTP middleware and records the final
 # response-body send, not merely the route returning its Response object.
 # It only instruments read-only ticket activity and export endpoints.
 app.add_middleware(TicketResponseTransmissionMiddleware)
 
 app.include_router(auth_router)
+app.include_router(mcp_oauth_router)
 protected = [Depends(require_auth_context)]
 app.include_router(tickets_router, dependencies=protected)
 app.include_router(projects_router, dependencies=protected)
