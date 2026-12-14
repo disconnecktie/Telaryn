@@ -504,7 +504,14 @@ expiry boundaries, current membership changes, denied and rolled-back
 issuance, and disposable upgrade/downgrade/re-upgrade. Extend the
 existing disposable PostgreSQL CI verification with issuance,
 verification in a fresh session and revocation in a subsequent
-session. SQLite local results and PostgreSQL CI results are pending.
+session. Owner-reported full backend verification at corrected implementation head
+`597697b861210a1b3530af378d453a996c8d9030`: 305 passed, 4 warnings,
+4 subtests passed in 109.68 seconds, including all 23 new grant cases.
+Warning details were not supplied. Exact-head CI passed (Source Review
+49182182127; Private History Secret Audit 49182182124). PR #44 merged
+at `e11e4d05cd923dd7592770b463a84d6e1c5e601f`; both post-merge workflows
+passed (Source Review 49182347983; Private History Secret Audit
+49182348090).
 
 This increment checks current authorization on every verification,
 but it does not permanently invalidate a grant when an account or
@@ -518,3 +525,45 @@ and bind service access to its verified principal; concurrency and
 in-flight revocation semantics require separate review. Read
 projections, privacy filtering and production service integration
 remain open. No live migration or deployment performed.
+
+### Phase 2: permanent lifecycle invalidation (PR #45 candidate)
+
+Integrate grant revocation into the existing deployment administrator
+account disable/reactivate, membership role change and removal routes.
+Disable/reactivate revoke all grants of the affected user; actual role
+changes and removals revoke only that user's grants in the affected
+workspace. Revocation timestamps are not cleared on restoration or
+regrant. No-op role updates and rejected admin actions do not revoke.
+The existing browser-only session revocation endpoint and browser
+logout retain their existing separate semantics. The account lifecycle
+event and grant changes commit or roll back together. No grant secret
+or digest is added to the account audit record.
+
+Issuance and these lifecycle mutation routes take the same subject
+lock before checking current authorization or mutating account state.
+The no-change UPDATE preserves the account updated_at value while
+taking the PostgreSQL user-row write lock or SQLite writer lock until
+transaction end. Refresh existing ORM identity/membership objects
+after locking on the lifecycle paths. This guards the supported
+application paths against an issuance/revocation ordering race.
+A new PostgreSQL CI probe attempts a NOWAIT row lock from a second
+transaction while issuance remains uncommitted.
+
+Six expected new local tests cover disable/reactivate, role demotion
+and restoration, membership removal and re-creation, unaffected
+users/workspaces, rejected/no-op changes, browser session independence
+and rollback. Expected full backend count: 311. Local and CI
+verification remain pending.
+
+This is an application-path guarantee, not a database trigger: direct
+SQL or future lifecycle writers that bypass the lock and revocation
+service could evade durable invalidation. Every future authorization
+mutation path must adopt this contract before external exposure;
+review concurrent owner-management operations, verification/in-flight
+request semantics, transaction isolation and code/consent lifecycle
+before enabling the adapter. The current grant issuance function still
+requires trusted authenticated consent; no public MCP route or token
+endpoint exists. No additional migration or dependency is introduced;
+the prior MCP grants migration must be applied in a separately reviewed
+deployment before these lifecycle routes are used. No production
+migration or deployment has occurred.
