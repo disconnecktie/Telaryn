@@ -709,7 +709,7 @@ def test_handoff_migration_roundtrip(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "handoff.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["f53e137c9a24"]
+    assert ScriptDirectory.from_config(config).get_revision("f53e137c9a24").down_revision == "e50e137c9a23"
     command.upgrade(config, "e50e137c9a23")
     engine = create_engine(url)
     try:
