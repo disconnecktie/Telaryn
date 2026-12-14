@@ -684,3 +684,89 @@ Protocol integration, bounded pending-request creation/cleanup, audit,
 replay-family revocation and concurrency testing remain external-use
 gates. No public route, new runtime dependency, live database migration
 or deployment in this increment.
+
+### Phase 2: development-only browser OAuth adapter (PR #48 candidate)
+
+PR #47 merged at `c131ef7c0ec64ce608f4b87c1297f0e0f0222d69`.
+Post-merge Source Review CI 49279020156 and Private History Secret
+Audit 49279020053 passed. Local consent verification (31 targeted;
+372 full) is recorded above.
+
+Expose a deliberately restricted development HTTP fixture through
+the application composition, excluded from OpenAPI. The feature flag
+`mcp_oauth_dev_enabled` defaults false, and the fixture rejects every
+environment except development. Configuration is server-owned:
+`mcp_oauth_issuer` (canonical HTTPS origin without trailing slash),
+`mcp_oauth_client_id` (one registered public client), and
+`mcp_oauth_redirect_uri` (exact HTTPS callback with no query or
+fragment on another origin). Resource is issuer + /mcp.
+Require secure session cookies, issuer in configured frontend
+origins, exact request Host and HTTPS scheme. Never enable these
+settings on a deployed host. No environment file or deployment
+configuration is changed by this PR.
+
+GET /mcp-oauth/authorize accepts only bounded, singleton OAuth
+parameters for authorization code + S256 and an optional bounded
+ui_locales hint. Reject unknown parameters, duplicate keys,
+malformed encoding, write scopes and incorrect binding without
+redirecting. Authenticate with the existing Telaryn browser cookie;
+if not signed in, return a local 401 page instructing the user to
+sign in separately and restart authorization. No credential form
+or automatic login handoff yet. Bound new consent creation to eight
+per user per rolling five minutes under the subject lock. Render
+escaped workspace choices, read permissions, registered client ID
+and resource. No default workspace or raw secret in URL. Separate
+approval/denial forms keep the handle and CSRF nonce in POST bodies.
+
+POST /mcp-oauth/decision requires exact issuer Origin (including
+rejection of missing or null Origin), bounded URL-encoded body,
+current browser session, handle and nonce. Only decision and
+explicit workspace can change. Commit before returning the 303
+to the registered callback with encoded state and code or
+access_denied. Preserve strict-origin referrer policy on consent
+HTML to permit browser Origin generation; use no-referrer elsewhere.
+Apply no-store, nosniff, deny framing and restrictive CSP to the
+adapter responses, including early application middleware errors.
+
+POST /mcp-oauth/token is a public-client PKCE-only code exchange
+fixture: no browser cookies, Origin or HTTP Authorization accepted,
+no refresh, no client secret, no scope/workspace overrides. Bounded
+URL-encoded form, exact registered client/resource/callback, atomic
+code consumption and grant issuance before response. Replayed
+codes are denied; token-family revocation on replay remains open.
+Development-only authorization-server metadata advertises only
+implemented code/PKCE support. It is not MCP protected-resource
+discovery and /mcp is not implemented. No new dependency or
+database migration. The existing consent migration is required
+for any later disposable browser integration.
+
+Expected 46 new HTTP tests (418 backend total) using the existing
+FastAPI application with real cookie login and disposable SQLite
+dependency override; avoid starting application lifespan workers.
+Cover default-off and environment/host gates, login, escaped and
+filtered choices, exact consent and token flow, denial, replay,
+headers, request pollution/size, CSRF, cross-session denial,
+registration and PKCE mismatch, scope escalation, rate bound,
+and token transport.
+Initial local HTTP execution at `b08f8b0bc535a7f62ccb833b39107d55e892104c`
+reported 14 passed and 32 failures at the shared login fixture (HTTP
+422). The fixture used reserved .test email addresses rejected by the
+existing EmailStr login validation. Test-only correction
+`3421c280d6e123ce477606e69447cb00124a00df` changes synthetic login
+addresses to example.com; application security controls are unchanged.
+Owner-reported verification of the corrected revision: 46 targeted
+HTTP tests passed in 17.32 seconds; full backend suite 418 passed,
+4 warnings and 4 subtests passed in 134.43 seconds. The warnings are
+existing SQLite datetime adapter deprecations in workspace migration
+tests. Exact-head CI passed: Telaryn Source Review CI (49314926007); Telaryn Private History Secret Audit (49314925626).
+Refresh exact-head CI for this documentation-only commit.
+
+This is not a standards-complete authorization server or a
+production-ready Authlib integration. Automatic login handoff,
+Authlib protocol integration, real browser verification, exact
+proxy/ingress routing and log redaction, client compatibility,
+resource metadata, revocation endpoint, replay-family invalidation,
+grant audit and management, cleanup and broader rate limiting,
+and actual privacy-filtered MCP reads remain external-use gates.
+Do not expose this development fixture to ChatGPT or real work
+data. No live database migration or deployment performed.

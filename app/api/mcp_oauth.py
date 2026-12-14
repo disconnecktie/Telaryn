@@ -1,0 +1,288 @@
+"""Development-only HTTP adapter for the internal MCP consent/code services.
+
+This is a bounded integration fixture, NOT an externally approved OAuth
+server. No MCP resource endpoint, refresh, dynamic registration or login
+handoff. Require an existing Telaryn browser session for consent. Keep
+disabled in deployed environments until protocol and ingress review.
+"""
+from __future__ import annotations
+
+from html import escape
+import re
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.core.time import utc_now
+from app.db.session import get_db
+from app.models.mcp_consent import MCPConsent
+from app.services.auth import require_auth_context
+from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
+from app.services.mcp_codes import MCPCodeRegistration, exchange_mcp_code
+from app.services.mcp_consent import begin_mcp_consent, decide_mcp_consent, CONSENT_LIFETIME
+from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject
+
+router = APIRouter(include_in_schema=False)
+MAX_QUERY = 4096
+MAX_FORM = 8192
+MAX_RECENT_CONSENTS = 8
+AUTHORIZE_FIELDS = {"response_type", "client_id", "redirect_uri", "resource",
+                    "scope", "state", "code_challenge", "code_challenge_method"}
+DECISION_FIELDS = {"handle", "csrf", "decision"}
+TOKEN_FIELDS = {"grant_type", "client_id", "resource", "redirect_uri",
+                "code", "code_verifier"}
+SCOPE_LABELS = {"projects:read": "Read projects", "tickets:read": "Read tickets"}
+
+
+def _origin(url):
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}"
+
+
+def _registration(request: Request):
+    """Fail closed unless explicitly configured for an HTTPS development host."""
+    if not settings.mcp_oauth_dev_enabled or settings.environment != "development":
+        raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
+    try:
+        issuer = settings.mcp_oauth_issuer
+        registration = MCPCodeRegistration(
+            MCPBinding(issuer, settings.mcp_oauth_client_id, issuer + "/mcp"),
+            settings.mcp_oauth_redirect_uri,
+        )
+        origin = _origin(issuer)
+        callback = urlsplit(registration.redirect_uri)
+        allowed = {value.strip() for value in settings.frontend_origins.split(",")}
+        # Restrict the development fixture to canonical DNS hostnames;
+        # these origins are also interpolated into CSP and redirect headers.
+        hosts = (urlsplit(issuer).netloc, callback.netloc)
+        if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?", host)
+               for host in hosts):
+            raise ValueError("Invalid development host.")
+        if (issuer != origin or origin not in allowed or not settings.session_cookie_secure
+                or '?' in registration.redirect_uri or _origin(registration.redirect_uri) == origin
+                or str(request.url.scheme) != "https"
+                or request.headers.getlist("host") != [urlsplit(issuer).netloc]):
+            raise ValueError("Invalid development adapter configuration.")
+    except (TypeError, ValueError, AttributeError):
+        raise HTTPException(status_code=404, detail="Not found.") from None
+    return registration
+
+
+def _headers(*, form_origin=None):
+    form_action = "'none'" if form_origin is None else "'self' " + form_origin
+    return {
+        "Cache-Control": "no-store",
+        "Pragma": "no-cache",
+        "Referrer-Policy": "strict-origin" if form_origin else "no-referrer",
+        "X-Content-Type-Options": "nosniff",
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": (
+            "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+            "style-src 'unsafe-inline'; form-action " + form_action
+        ),
+    }
+
+
+def _error(error="invalid_request", status=400):
+    return JSONResponse({"error": error}, status_code=status, headers=_headers())
+
+
+def _parse(raw, required, optional=frozenset()):
+    """Strict singleton form/query keys, bounded UTF-8 and no bad escapes."""
+    if re.search(r"%(?![0-9a-fA-F]{2})", raw):
+        raise ValueError("Malformed encoding.")
+    pairs = parse_qsl(raw, keep_blank_values=True, strict_parsing=True,
+                      encoding="utf-8", errors="strict", max_num_fields=16)
+    fields = dict(pairs)
+    if (len(pairs) != len(fields) or not required <= fields.keys()
+            or not fields.keys() <= required | optional
+            or any(not value for value in fields.values())):
+        raise ValueError("Invalid fields.")
+    return fields
+
+
+async def _form(request: Request):
+    """Read a bounded URL-encoded body without multipart or unbounded buffering."""
+    if (request.scope.get("query_string")
+            or request.headers.getlist("content-type") != ["application/x-www-form-urlencoded"]):
+        raise HTTPException(400, "Invalid form.", headers=_headers())
+    chunks = bytearray()
+    async for chunk in request.stream():
+        if len(chunks) + len(chunk) > MAX_FORM:
+            raise HTTPException(413, "Request too large.", headers=_headers())
+        chunks.extend(chunk)
+    try:
+        return chunks.decode("ascii")
+    except UnicodeError:
+        raise HTTPException(400, "Invalid form.", headers=_headers()) from None
+
+
+def _browser(request, db):
+    return require_auth_context(
+        session_token=request.cookies.get(settings.session_cookie_name), db=db
+    )
+
+
+def _consent_page(started, registration):
+    view = started.view
+    choices = "".join(
+        f'<label><input type="radio" name="workspace_id" value="{w.id}"> '
+        f'{escape(w.name)}</label>' for w in view.workspaces
+    )
+    permissions = "".join(f"<li>{escape(SCOPE_LABELS[scope])}</li>"
+                          for scope in sorted(view.scopes))
+    approve = ('<button type="submit" name="decision" value="approve">Authorize</button>'
+               if choices else '<p>No eligible workspace. You can deny this request.</p>')
+    # Denial uses a separate form so a selected radio is not submitted on denial.
+    hidden = (f'<input type="hidden" name="handle" value="{escape(started.handle)}">'
+              f'<input type="hidden" name="csrf" value="{escape(started.csrf)}">')
+    body = f"""<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Connect to Telaryn</title><style>
+body {{font:16px system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:1rem}}
+label {{display:block;margin:.8rem 0}} button {{font:inherit;padding:.5rem 1rem}}
+fieldset {{margin:1rem 0}} form {{margin:1rem 0}} code {{overflow-wrap:anywhere}}
+</style></head><body><main><h1>Connect to Telaryn</h1>
+<p>Development authorization request. Registered client: <code>{escape(view.client_id)}</code></p>
+<p>Resource: <code>{escape(view.resource)}</code></p>
+<h2>Requested permissions</h2><ul>{permissions}</ul>
+<p>Read-only access. No modification or deletion permissions.</p>
+<form method="post" action="/mcp-oauth/decision">{hidden}
+<fieldset><legend>Select one workspace</legend>{choices}</fieldset>{approve}</form>
+<form method="post" action="/mcp-oauth/decision">{hidden}
+<button type="submit" name="decision" value="deny">Deny</button></form>
+<p>This request expires in five minutes.</p></main></body></html>"""
+    return HTMLResponse(body, headers=_headers(form_origin=_origin(registration.redirect_uri)))
+
+
+@router.get("/mcp-oauth/authorize")
+def authorize(request: Request, db: Session = Depends(get_db),
+              registration: MCPCodeRegistration = Depends(_registration)):
+    raw = request.scope.get("query_string", b"")
+    try:
+        if len(raw) > MAX_QUERY:
+            raise ValueError()
+        fields = _parse(raw.decode("ascii"), AUTHORIZE_FIELDS, {"ui_locales"})
+        if fields.pop("response_type") != "code":
+            raise ValueError()
+        locale = fields.pop("ui_locales", None)
+        if locale is not None and not re.fullmatch(r"[A-Za-z0-9 -]{1,128}", locale):
+            raise ValueError()
+        scopes = fields.pop("scope").split(" ")
+        if len(scopes) != len(set(scopes)) or not frozenset(scopes) <= READ_SCOPES:
+            raise ValueError()
+        if (fields["client_id"] != registration.binding.client_id
+                or fields["resource"] != registration.binding.resource
+                or fields["redirect_uri"] != registration.redirect_uri):
+            raise ValueError()
+    except (ValueError, UnicodeError):
+        return _error()
+    try:
+        auth = _browser(request, db)
+    except HTTPException:
+        return HTMLResponse(
+            "<!doctype html><html lang='en'><title>Sign in required</title>"
+            "<h1>Sign in required</h1><p>Open Telaryn in another tab, sign in, "
+            "then restart authorization from the client.</p></html>",
+            status_code=401, headers=_headers(),
+        )
+    try:
+        if not lock_mcp_grant_subject(db, user_id=auth.user.id):
+            raise MCPAccessDenied()
+        recent = db.scalar(select(func.count()).select_from(MCPConsent).where(
+            MCPConsent.user_id == auth.user.id,
+            MCPConsent.issued_at > utc_now() - CONSENT_LIFETIME,
+        ))
+        if recent >= MAX_RECENT_CONSENTS:
+            db.rollback()
+            return _error("temporarily_unavailable", 429)
+        started = begin_mcp_consent(db, auth=auth, registration=registration,
+                                    scopes=frozenset(scopes), **fields)
+        page = _consent_page(started, registration)
+        db.commit()
+        return page
+    except MCPAccessDenied:
+        db.rollback()
+        return _error()
+
+
+@router.post("/mcp-oauth/decision")
+def decision(request: Request, db: Session = Depends(get_db),
+             registration: MCPCodeRegistration = Depends(_registration),
+             raw: str = Depends(_form)):
+    if request.headers.getlist("origin") != [registration.binding.issuer]:
+        return _error("invalid_request", 403)
+    try:
+        fields = _parse(raw, DECISION_FIELDS, {"workspace_id"})
+        value = fields.pop("workspace_id", None)
+        if value is not None and not re.fullmatch(r"[1-9][0-9]{0,9}", value):
+            raise ValueError()
+        auth = _browser(request, db)
+        result = decide_mcp_consent(db, auth=auth, registration=registration,
+                                    workspace_id=int(value) if value else None, **fields)
+        params = {"state": result.state}
+        if result.code is not None:
+            params["code"] = result.code
+        else:
+            params["error"] = result.error
+        response = RedirectResponse(result.redirect_uri + "?" + urlencode(params),
+                                    status_code=303, headers=_headers())
+        db.commit()
+        return response
+    except HTTPException:
+        db.rollback()
+        return _error("invalid_request", 401)
+    except (MCPAccessDenied, ValueError):
+        db.rollback()
+        return _error()
+
+
+@router.post("/mcp-oauth/token")
+def token(request: Request, db: Session = Depends(get_db),
+          registration: MCPCodeRegistration = Depends(_registration),
+          raw: str = Depends(_form)):
+    # The configured client is public (PKCE only); no browser or Basic auth.
+    if (request.headers.get("authorization") is not None
+            or request.cookies or request.headers.get("origin") is not None):
+        return _error()
+    try:
+        fields = _parse(raw, TOKEN_FIELDS)
+        if fields.pop("grant_type") != "authorization_code":
+            return _error("unsupported_grant_type")
+        if fields["client_id"] != registration.binding.client_id:
+            return _error("invalid_client")
+        grant, access_token = exchange_mcp_code(db, registration=registration, **fields)
+        response = JSONResponse({
+            "access_token": access_token, "token_type": "Bearer",
+            "expires_in": int((grant.expires_at - grant.issued_at).total_seconds()),
+            "scope": grant.scopes,
+        }, headers=_headers())
+        db.commit()
+        return response
+    except ValueError:
+        db.rollback()
+        return _error()
+    except MCPAccessDenied:
+        db.rollback()
+        return _error("invalid_grant")
+
+
+@router.get("/.well-known/oauth-authorization-server")
+def metadata(registration: MCPCodeRegistration = Depends(_registration)):
+    """Development authorization-server discovery only; no MCP resource claim."""
+    issuer = registration.binding.issuer
+    return JSONResponse({
+        "issuer": issuer,
+        "authorization_endpoint": issuer + "/mcp-oauth/authorize",
+        "token_endpoint": issuer + "/mcp-oauth/token",
+        "response_types_supported": ["code"],
+        "response_modes_supported": ["query"],
+        "grant_types_supported": ["authorization_code"],
+        "token_endpoint_auth_methods_supported": ["none"],
+        "code_challenge_methods_supported": ["S256"],
+        "scopes_supported": sorted(READ_SCOPES),
+    }, headers=_headers())
