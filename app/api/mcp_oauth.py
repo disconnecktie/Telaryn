@@ -255,10 +255,10 @@ document.querySelector('#login').addEventListener('submit', async event => {{
     headers = _headers()
     headers["Referrer-Policy"] = "strict-origin"
     headers["Content-Security-Policy"] = (
-        "default-src 'none'; base-uri 'none'; frame-ancestors none; "
+        "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
         "style-src 'unsafe-inline'; form-action 'self'; connect-src 'self'; "
         f"script-src 'nonce-{nonce}'"
-    ).replace("frame-ancestors none", "frame-ancestors 'none'")
+    )
     response = HTMLResponse(body, headers=headers)
     response.set_cookie(COOKIE_NAME, started.browser_secret,
                         max_age=int(HANDOFF_LIFETIME.total_seconds()),
