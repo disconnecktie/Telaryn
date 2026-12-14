@@ -11,7 +11,6 @@ from base64 import urlsafe_b64encode
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
-from html import escape
 from ipaddress import ip_address
 import os
 from pathlib import Path
@@ -31,9 +30,13 @@ OTHER = "browser-other@example.com"
 PASSWORD = secrets.token_urlsafe(24)
 
 
+class SmokeFailure(RuntimeError):
+    """Controlled, non-secret diagnostic label."""
+
+
 def require(condition, label):
     if not condition:
-        raise RuntimeError(label)
+        raise SmokeFailure(label)
 
 
 def digest_challenge(verifier):
@@ -211,7 +214,7 @@ def serve(wrapper, listener, cert, key, issuer):
                     pass
                 time.sleep(.1)
             else:
-                raise RuntimeError("Disposable HTTPS server did not become ready.")
+                raise SmokeFailure("Disposable HTTPS server did not become ready.")
         yield
     finally:
         server.should_exit = True
@@ -330,7 +333,7 @@ def exercise(issuer, callback, cert, ids, observed, headed):
                 except MCPAccessDenied:
                     pass
                 else:
-                    raise RuntimeError("Grant scope escalation succeeded.")
+                    raise SmokeFailure("Grant scope escalation succeeded.")
                 require(db.scalar(select(func.count()).select_from(MCPGrant)) == 1,
                         "Unexpected grant count.")
             print("PASS 4: independent TLS-verified exchange, replay rejection and scope binding", flush=True)
@@ -373,9 +376,12 @@ def main():
                 with serve(wrapper, listener, cert, key, issuer):
                     exercise(issuer, callback, cert, ids, observed, args.headed)
             finally:
-                from app.db.session import engine
-                engine.dispose()
-                os.chdir(original)
+                try:
+                    module = sys.modules.get("app.db.session")
+                    if module is not None:
+                        module.engine.dispose()
+                finally:
+                    os.chdir(original)
     print("PASS: disposable browser smoke completed; temporary files removed.", flush=True)
 
 
@@ -385,7 +391,7 @@ if __name__ == "__main__":
     except Exception as error:
         # Browser exceptions may contain callback URLs, cookies or form data.
         # Only controlled stage labels or exception class are printed.
-        if type(error) is RuntimeError and str(error).endswith(".") and len(str(error)) < 100:
+        if isinstance(error, SmokeFailure):
             print("FAIL:", str(error), file=sys.stderr)
         else:
             print("FAIL:", type(error).__name__, file=sys.stderr)
