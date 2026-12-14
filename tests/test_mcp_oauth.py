@@ -76,9 +76,9 @@ def fixture(monkeypatch):
                            poolclass=StaticPool)
     Base.metadata.create_all(engine)
     with Session(engine) as db:
-        user = User(email="oauth-owner@example.test", display_name="Owner",
+        user = User(email="oauth-owner@example.com", display_name="Owner",
                     password_hash=hash_password(PASSWORD))
-        other = User(email="oauth-other@example.test", display_name="Other",
+        other = User(email="oauth-other@example.com", display_name="Other",
                      password_hash=user.password_hash)
         db.add_all([user, other])
         db.flush()
@@ -117,10 +117,10 @@ def fixture(monkeypatch):
         engine.dispose()
 
 
-def login(browser, email="oauth-owner@example.test"):
+def login(browser, email="oauth-owner@example.com"):
     response = browser.post("/auth/login", headers=ORIGIN,
                             json={"email": email, "password": PASSWORD})
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
 
 
 def begin(browser, **changes):
