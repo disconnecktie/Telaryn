@@ -42,6 +42,7 @@ from app.core.response_transmission import TicketResponseTransmissionMiddleware
 from app.services.auth import require_auth_context
 from app.services.project_review_worker import run_project_review_worker
 from app.services.work_intake_worker import run_work_intake_worker
+from app.services.mcp_maintenance_worker import maintenance_enabled, run_mcp_maintenance_worker
 
 # Application composition: CORS and all public API routers are registered here.
 configure_diagnostics(
@@ -66,6 +67,8 @@ async def lifespan(_app: FastAPI):
         asyncio.create_task(run_project_review_worker(stop_workers)),
         asyncio.create_task(run_work_intake_worker(stop_workers)),
     ]
+    if maintenance_enabled():
+        workers.append(asyncio.create_task(run_mcp_maintenance_worker(stop_workers)))
     try:
         yield
     finally:
