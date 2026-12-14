@@ -212,8 +212,8 @@ def test_additive_migration_and_downgrade(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "migration.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["a109b010c003"]
-    command.upgrade(config, "a108b010c002")
+    assert ScriptDirectory.from_config(config).get_heads() == ["c7e137a94d62"]
+    command.upgrade(config, "a116b010c005")
     engine = create_engine(url)
     try:
         assert "mcp_grants" not in inspect(engine).get_table_names()
@@ -226,7 +226,7 @@ def test_additive_migration_and_downgrade(tmp_path, monkeypatch):
             _, token = issue(db, ids)
             db.commit()
             assert verify(db, token).workspace_id == ids[1]
-        command.downgrade(config, "a108b010c002")
+        command.downgrade(config, "a116b010c005")
         assert "mcp_grants" not in inspect(engine).get_table_names()
         with Session(engine) as db:
             assert db.get(User, ids[0]) is not None
