@@ -30,6 +30,8 @@ from app.services.mcp_codes import (
 )
 from app.services.mcp_grants import lock_mcp_grant_subject
 
+from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
+
 CONSENT_LIFETIME = timedelta(minutes=5)
 SECRET_PATTERN = re.compile(r"[A-Za-z0-9_-]{64}")
 
@@ -181,6 +183,12 @@ def decide_mcp_consent(
     ).values(status=status, decided_at=now, approved_workspace_id=workspace_id))
     if changed.rowcount != 1:
         raise _deny()
+    record_mcp_security_event(
+        db, event=SecurityEvent.CONSENT_APPROVED if status == "approved" else SecurityEvent.CONSENT_DENIED,
+        actor_kind=ActorKind.BROWSER_USER, actor_user_id=row.user_id,
+        subject_user_id=row.user_id, workspace_id=workspace_id,
+        client_id=row.client_id, consent_id=row.id,
+    )
     if status == "denied":
         return ConsentResult(row.redirect_uri, row.oauth_state, error="access_denied")
     code = issue_mcp_code(

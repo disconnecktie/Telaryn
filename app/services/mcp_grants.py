@@ -24,6 +24,8 @@ from app.services.mcp_authorization import (
     MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
 )
 
+from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
+
 ACCESS_LIFETIME = timedelta(minutes=15)
 TOKEN_PATTERN = re.compile(r"mcp_[A-Za-z0-9_-]{64}")
 
@@ -68,6 +70,8 @@ def lock_mcp_grant_subject(db: Session, *, user_id: int) -> bool:
 
 def revoke_mcp_grants_for_subject(
     db: Session, *, user_id: int, workspace_id: int | None = None,
+    administrator_id: int | None = None,
+    lifecycle_event: SecurityEvent = SecurityEvent.SUBJECT_INVALIDATED,
 ) -> int:
     """Invalidate existing grants inside the authoritative lifecycle transaction.
 
@@ -90,18 +94,24 @@ def revoke_mcp_grants_for_subject(
                     Code.consumed_at.is_(None)]
     if workspace_id is not None:
         code_filters.append(Code.workspace_id == workspace_id)
-    db.execute(update(Code).where(*code_filters).values(revoked_at=utc_now()))
+    codes = db.execute(update(Code).where(*code_filters).values(revoked_at=utc_now()))
     # Workspace selection is not yet bound on pending consent. Any subject
     # authorization change invalidates all of that user's pending requests.
-    db.execute(update(MCPConsent).where(
+    consents = db.execute(update(MCPConsent).where(
         MCPConsent.user_id == user_id, MCPConsent.status == "pending",
     ).values(status="revoked", decided_at=utc_now()))
+    record_mcp_security_event(
+        db, event=lifecycle_event,
+        actor_kind=ActorKind.ADMINISTRATOR if administrator_id is not None else ActorKind.INTERNAL,
+        actor_user_id=administrator_id, subject_user_id=user_id, workspace_id=workspace_id,
+        affected_count=(result.rowcount or 0) + (codes.rowcount or 0) + (consents.rowcount or 0),
+    )
     return result.rowcount or 0
 
 
 def issue_mcp_grant(
     db: Session, *, user_id: int, workspace_id: int,
-    scopes: frozenset[str], binding: MCPBinding,
+    scopes: frozenset[str], binding: MCPBinding, code_id: int | None = None,
 ) -> tuple[MCPGrant, str]:
     """Create a read-only grant after verified consent; return raw token once.
 
@@ -125,6 +135,12 @@ def issue_mcp_grant(
     )
     db.add(grant)
     db.flush()
+    record_mcp_security_event(
+        db, event=SecurityEvent.GRANT_ISSUED,
+        actor_kind=ActorKind.PUBLIC_CLIENT if code_id is not None else ActorKind.INTERNAL,
+        subject_user_id=user_id, workspace_id=workspace_id, client_id=binding.client_id,
+        code_id=code_id, grant_id=grant.id,
+    )
     return grant, raw
 
 
@@ -175,8 +191,20 @@ def revoke_mcp_grant(db: Session, *, token: str, binding: MCPBinding) -> None:
     if subject is None or not lock_mcp_grant_subject(db, user_id=subject):
         return
     # Serialize independent revocation with retention and replay mutations.
-    db.execute(
+    row = db.execute(select(MCPGrant.id, MCPGrant.workspace_id).where(
+        *filters, MCPGrant.user_id == subject, MCPGrant.revoked_at.is_(None),
+    )).one_or_none()
+    if row is None:
+        return
+    changed = db.execute(
         update(MCPGrant).where(
-            *filters, MCPGrant.user_id == subject, MCPGrant.revoked_at.is_(None),
+            *filters, MCPGrant.id == row.id, MCPGrant.user_id == subject,
+            MCPGrant.revoked_at.is_(None),
         ).values(revoked_at=utc_now())
     )
+    if changed.rowcount == 1:
+        record_mcp_security_event(
+            db, event=SecurityEvent.GRANT_REVOKED, actor_kind=ActorKind.PUBLIC_CLIENT,
+            subject_user_id=subject, workspace_id=row.workspace_id,
+            client_id=binding.client_id, grant_id=row.id,
+        )

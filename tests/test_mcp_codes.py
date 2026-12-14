@@ -240,14 +240,15 @@ def test_code_migration_is_additive(tmp_path, monkeypatch):
             membership = db.scalar(select(WorkspaceMembership).where(WorkspaceMembership.user_id == user.id))
             workspace = db.get(Workspace, membership.workspace_id)
             browser, _ = create_auth_session(db, user, workspace_id=workspace.id)
-            raw = issue(db, AuthContext(user=user, workspace=workspace, session=browser), workspace.id)
-            db.commit()
-            # This historical migration predates the code/grant link.
-            # Exercise its independent grant table without invoking the
-            # current exchange service against an obsolete schema.
-            _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
-                                       scopes=READ_SCOPES, binding=BINDING)
-            db.commit()
+            # Historical schema predates both linkage and audit.
+            with monkeypatch.context() as legacy:
+                legacy.setattr("app.services.mcp_codes.record_mcp_security_event", lambda *a, **k: None)
+                legacy.setattr("app.services.mcp_grants.record_mcp_security_event", lambda *a, **k: None)
+                raw = issue(db, AuthContext(user=user, workspace=workspace, session=browser), workspace.id)
+                db.commit()
+                _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                           scopes=READ_SCOPES, binding=BINDING)
+                db.commit()
         command.downgrade(config, "c7e137a94d62")
         assert "mcp_authorization_codes" not in inspect(engine).get_table_names()
         with Session(engine) as db:
@@ -357,9 +358,13 @@ def test_link_migration_invalidates_unlinked_and_downgraded_credentials(tmp_path
             workspace = db.get(Workspace, member.workspace_id)
             browser, _ = create_auth_session(db, user, workspace_id=workspace.id)
             auth = AuthContext(user=user, workspace=workspace, session=browser)
-            old_code = issue(db, auth, workspace.id)
-            _, old_token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
-                                           scopes=READ_SCOPES, binding=BINDING)
+            # Seed the pre-audit schema without invoking its future audit writer.
+            with monkeypatch.context() as legacy:
+                legacy.setattr("app.services.mcp_codes.record_mcp_security_event", lambda *a, **k: None)
+                legacy.setattr("app.services.mcp_grants.record_mcp_security_event", lambda *a, **k: None)
+                old_code = issue(db, auth, workspace.id)
+                _, old_token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                               scopes=READ_SCOPES, binding=BINDING)
             ids = user.id, workspace.id, browser.id
             db.commit()
         command.upgrade(config, "head")

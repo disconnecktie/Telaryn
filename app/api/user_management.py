@@ -24,6 +24,7 @@ from app.schemas.user_management import (
 )
 from app.services.auth import AuthContext, require_auth_context
 from app.services.mcp_grants import lock_mcp_grant_subject, revoke_mcp_grants_for_subject
+from app.services.mcp_security_audit import SecurityEvent
 from app.services.user_management import (
     record_account_admin_event,
     require_deployment_administrator,
@@ -139,7 +140,8 @@ def disable_user(
     user.account_status = "disabled"
     user.disabled_at = utc_now()
     revoke_user_sessions(db, user_id=user.id)
-    revoke_mcp_grants_for_subject(db, user_id=user.id)
+    revoke_mcp_grants_for_subject(db, user_id=user.id, administrator_id=auth.user.id,
+                                  lifecycle_event=SecurityEvent.ACCOUNT_DISABLED)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="account_disabled", outcome="success")
     db.commit()
     db.refresh(user)
@@ -160,7 +162,8 @@ def reactivate_user(
     if user.account_status == "active":
         raise HTTPException(status_code=409, detail="This account is already active.")
     # Defense in depth: a reactivation cannot revive earlier credentials.
-    revoke_mcp_grants_for_subject(db, user_id=user.id)
+    revoke_mcp_grants_for_subject(db, user_id=user.id, administrator_id=auth.user.id,
+                                  lifecycle_event=SecurityEvent.ACCOUNT_REACTIVATED)
     user.account_status = "active"
     user.disabled_at = None
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="account_reactivated", outcome="success")
@@ -208,7 +211,9 @@ def change_workspace_role(
     ):
         raise HTTPException(status_code=409, detail="Add another active workspace owner before changing this role.")
     membership.role = payload.role
-    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id)
+    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id,
+                                  administrator_id=auth.user.id,
+                                  lifecycle_event=SecurityEvent.WORKSPACE_ROLE_CHANGED)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="workspace_role_changed", outcome="success")
     db.commit()
     return read_user(user.id, db, auth)
@@ -235,7 +240,9 @@ def remove_workspace_membership(
     ):
         raise HTTPException(status_code=409, detail="Add another active workspace owner before removing this membership.")
     db.delete(membership)
-    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id)
+    revoke_mcp_grants_for_subject(db, user_id=user.id, workspace_id=workspace_id,
+                                  administrator_id=auth.user.id,
+                                  lifecycle_event=SecurityEvent.WORKSPACE_MEMBERSHIP_REMOVED)
     record_account_admin_event(db, actor_id=auth.user.id, affected_user_id=user.id, event="workspace_membership_removed", outcome="success")
     db.commit()
     return read_user(user.id, db, auth)
