@@ -574,3 +574,157 @@ def test_authlib_errors_never_supply_attacker_redirect(fixture, monkeypatch):
     assert response.json() == {"error": "invalid_request"}
     assert "location" not in response.headers
     assert count(engine, MCPConsent) == 0
+
+
+def handoff(browser, **changes):
+    response = begin(browser, **changes)
+    assert response.status_code == 200
+    return ConsentHTML(response.text).hidden["handle"]
+
+
+def resume_handoff(browser, handle, **changes):
+    return browser.post("/mcp-oauth/resume", data={"handle": handle} | changes,
+                        headers=ORIGIN, follow_redirects=False)
+
+
+def test_login_handoff_resumes_original_request_once(fixture):
+    browser, client, engine, (_, bravo, *_) = fixture
+    handle = handoff(browser, scope="tickets:read")
+    assert resume_handoff(browser, handle).status_code == 401
+    login(browser)
+    page = resume_handoff(browser, handle)
+    assert page.status_code == 200
+    assert "Read tickets" in page.text and "Read projects" not in page.text
+    assert count(engine, MCPLoginHandoff) == 0
+    assert count(engine, MCPConsent) == 1
+    assert count(engine, MCPGrant) == 0
+    assert count(engine, MCPAuthorizationCode) == 0
+    assert COOKIE_NAME not in browser.cookies
+    assert resume_handoff(browser, handle).status_code == 400
+    redirect = approve(browser, page, bravo)
+    params = parse_qs(urlsplit(redirect.headers["location"]).query)
+    assert params["state"] == [STATE]
+    token = redeem(client, params["code"][0]).json()
+    assert token["scope"] == TICKET_READ
+    with Session(engine) as db:
+        assert verify_mcp_grant(db, token=token["access_token"],
+            binding=MCPBinding(ISSUER, CLIENT, RESOURCE), required_scope=TICKET_READ).workspace_id == bravo
+
+
+@pytest.mark.parametrize("tamper", ["handle", "browser", "origin", "callback", "scope"])
+def test_handoff_tampering_leaves_original_intact(fixture, tamper):
+    browser, client, engine, _ = fixture
+    handle = handoff(browser)
+    login(browser)
+    if tamper == "handle":
+        response = resume_handoff(browser, "x"*64)
+    elif tamper == "browser":
+        login(client)
+        response = resume_handoff(client, handle)
+    elif tamper == "origin":
+        response = browser.post("/mcp-oauth/resume", data={"handle": handle},
+                                headers={"Origin": "https://foreign.example.test"})
+    elif tamper == "callback":
+        response = resume_handoff(browser, handle, redirect_uri=CALLBACK + "/bad")
+    else:
+        response = resume_handoff(browser, handle, scope="tickets:write")
+    assert response.status_code in (400, 403)
+    assert count(engine, MCPConsent) == 0
+    assert count(engine, MCPLoginHandoff) == 1
+    assert resume_handoff(browser, handle).status_code == 200
+
+
+def test_expired_handoff_cannot_resume_and_is_pruned(fixture):
+    from datetime import timedelta
+    from app.core.time import utc_now
+    browser, _, engine, _ = fixture
+    handle = handoff(browser)
+    with Session(engine) as db:
+        row = db.scalar(select(MCPLoginHandoff))
+        row.issued_at = utc_now() - timedelta(minutes=6)
+        row.expires_at = utc_now() - timedelta(minutes=1)
+        db.commit()
+    login(browser)
+    assert resume_handoff(browser, handle).status_code == 400
+    assert count(engine, MCPConsent) == 0
+    browser.cookies.clear()
+    handoff(browser)
+    assert count(engine, MCPLoginHandoff) == 1
+
+
+def test_handoff_capacity_fails_closed(fixture):
+    browser, _, engine, _ = fixture
+    for _ in range(MAX_HANDOFFS):
+        handoff(browser)
+    assert begin(browser).status_code == 429
+    assert count(engine, MCPLoginHandoff) == MAX_HANDOFFS
+    assert count(engine, MCPConsent) == 0
+
+
+def test_handoff_rejects_old_session(fixture):
+    from datetime import timedelta
+    from app.core.time import utc_now
+    from app.models.auth_session import AuthSession
+    browser, _, engine, _ = fixture
+    handle = handoff(browser)
+    login(browser)
+    with Session(engine) as db:
+        row = db.scalar(select(AuthSession))
+        row.created_at = utc_now() - timedelta(days=1)
+        db.commit()
+    assert resume_handoff(browser, handle).status_code == 400
+    assert count(engine, MCPLoginHandoff) == 1
+    assert count(engine, MCPConsent) == 0
+
+
+def test_handoff_registration_change_rolls_back(fixture, monkeypatch):
+    browser, _, engine, _ = fixture
+    handle = handoff(browser)
+    login(browser)
+    monkeypatch.setattr(settings, "mcp_oauth_client_id", "replacement")
+    assert resume_handoff(browser, handle).status_code == 400
+    assert count(engine, MCPConsent) == 0
+    assert count(engine, MCPLoginHandoff) == 1
+    monkeypatch.setattr(settings, "mcp_oauth_client_id", CLIENT)
+    assert resume_handoff(browser, handle).status_code == 200
+
+
+def test_handoff_disabled_route(fixture, monkeypatch):
+    browser, _, engine, _ = fixture
+    handle = handoff(browser)
+    monkeypatch.setattr(settings, "mcp_oauth_dev_enabled", False)
+    assert resume_handoff(browser, handle).status_code == 404
+    assert count(engine, MCPConsent) == 0
+
+
+def test_handoff_migration_roundtrip(tmp_path, monkeypatch):
+    from pathlib import Path
+    from alembic import command
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+    from sqlalchemy import inspect
+
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("ATLAS_BOOTSTRAP_USER_EMAIL", "handoff-migration@example.com")
+    config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
+    url = "sqlite:///" + str(tmp_path / "handoff.db")
+    config.set_main_option("sqlalchemy.url", url)
+    assert ScriptDirectory.from_config(config).get_heads() == ["f53e137c9a24"]
+    command.upgrade(config, "e50e137c9a23")
+    engine = create_engine(url)
+    try:
+        assert "mcp_login_handoffs" not in inspect(engine).get_table_names()
+        command.upgrade(config, "head")
+        with Session(engine) as db:
+            assert db.get(MCPLoginHandoffLimit, 1) is not None
+            assert db.scalar(select(func.count()).select_from(MCPLoginHandoff)) == 0
+        command.downgrade(config, "e50e137c9a23")
+        tables = inspect(engine).get_table_names()
+        assert "mcp_login_handoffs" not in tables
+        assert "mcp_login_handoff_limit" not in tables
+        assert "mcp_grants" in tables and "mcp_code_grants" in tables
+        command.upgrade(config, "head")
+        with Session(engine) as db:
+            assert db.get(MCPLoginHandoffLimit, 1) is not None
+    finally:
+        engine.dispose()
