@@ -840,3 +840,62 @@ seconds. Warnings are the existing SQLite datetime adapter
 notices in workspace migration tests. Exact-head CI passed: Telaryn Source Review CI (49320056682); Telaryn Private History Secret Audit (49320056662).
 Refresh exact-head CI for this documentation-only commit. This is a development adapter test, not a
 production protocol sign-off. No public exposure or deployment.
+
+### Phase 2: code replay and independent OAuth revocation (PR #50 candidate)
+
+PR #49 merged at `15289adb1904f550defbec07f6fa39fef298079f`.
+Post-merge Source Review CI 49324983026 and Private History Secret
+Audit 49324983124 passed. All five Windows Chromium checkpoints and
+418 backend tests are recorded above.
+
+Migration e50e137c9a23 follows d47e137c9a22 and creates the
+mcp_code_grants table: a code ID primary key and unique grant ID,
+both foreign keys. Persist the link in the same transaction as
+code consumption and grant issuance. No historical linkage is
+inferred. Upgrade and downgrade conservatively revoke existing
+unrevoked MCP codes and grants rather than leave credentials whose
+lineage cannot be established. Browser sessions and workspace data
+are not changed. Existing MCP credentials require reauthorization
+after either migration direction. No real application MCP
+credentials are known to have been issued in production.
+
+A replay with the exact configured client, issuer, resource, callback
+and matching S256 verifier revokes only the grant linked to the
+consumed code, under the existing subject lock. Wrong verifier or
+binding never triggers revocation. Consumed-code replay remains
+detectable after the original code expiry while the issued grant
+may still be live. Repeated replay preserves the initial revocation
+timestamp. The special MCPCodeReplay exception is handled separately
+at the dedicated token request boundary: commit the revocation,
+then return the same invalid_grant response as an ordinary denial.
+All other access denials roll back. Do not call the exchange service
+from a transaction containing unrelated mutations. There is no refresh
+token or token family beyond this single linked access token.
+Future cleanup must not remove a consumed code or its link while its
+grant remains live.
+
+POST /mcp-oauth/revoke implements a bounded development-only
+access-token revocation endpoint with the existing public-client
+registration and fixed resource/issuer. Require client_id and token,
+accept optional advisory token_type_hint; no cookies, browser Origin,
+Basic authentication, query parameters or arbitrary scope/workspace
+overrides. Unknown, malformed and already-revoked tokens receive the
+same empty 200 response. This is an unauthenticated public client,
+not proof of confidential client identity. The presented token
+identifies the revocation target; other credentials and browser
+sessions are untouched. Metadata advertises the revocation endpoint.
+The prior default-off development-only gate remains unchanged.
+
+Eight additional service/migration cases and eleven HTTP cases are
+expected (437 total backend tests). Updated existing code, HTTP,
+Chromium and disposable PostgreSQL proofs now verify durable replay
+revocation. Migration regression tests target historical revisions
+without invoking current exchange against a pre-link schema. New
+migration round-trip checks prove old unlinked credentials and
+downgraded credentials cannot revive. Local and CI verification
+remain pending.
+
+This increment intentionally isolates replay and revocation from the
+larger Authlib protocol integration, browser login handoff, credential
+retention cleanup, audit and external ingress work. Those remain
+subsequent review gates. No production exposure or database migration.
