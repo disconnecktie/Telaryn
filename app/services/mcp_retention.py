@@ -19,6 +19,8 @@ from app.models.mcp_consent import MCPConsent
 from app.models.mcp_grant import MCPGrant
 from app.services.mcp_grants import lock_mcp_grant_subject
 
+from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
+
 # Conservative development policy; final audit/retention policy is a release gate.
 RETENTION_GRACE = timedelta(hours=24)
 MAX_BATCH_SIZE = 100
@@ -97,4 +99,10 @@ def cleanup_mcp_credentials(
             MCPConsent.user_id == user_id, MCPConsent.id.in_(consents),
         ).execution_options(synchronize_session=False)).rowcount
 
+    affected = consent_count + code_count + grant_count + link_count
+    if affected:
+        record_mcp_security_event(
+            db, event=SecurityEvent.CREDENTIAL_CLEANUP, actor_kind=ActorKind.MAINTENANCE,
+            subject_user_id=user_id, affected_count=affected,
+        )
     return MCPCleanupResult(consent_count, code_count, grant_count, link_count)
