@@ -170,10 +170,13 @@ def revoke_mcp_grant(db: Session, *, token: str, binding: MCPBinding) -> None:
         digest = _token_digest(token)
     except MCPAccessDenied:
         return
+    filters = (MCPGrant.token_hash == digest, *_binding_filters(binding))
+    subject = db.scalar(select(MCPGrant.user_id).where(*filters))
+    if subject is None or not lock_mcp_grant_subject(db, user_id=subject):
+        return
+    # Serialize independent revocation with retention and replay mutations.
     db.execute(
         update(MCPGrant).where(
-            MCPGrant.token_hash == digest,
-            *_binding_filters(binding),
-            MCPGrant.revoked_at.is_(None),
+            *filters, MCPGrant.user_id == subject, MCPGrant.revoked_at.is_(None),
         ).values(revoked_at=utc_now())
     )
