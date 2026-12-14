@@ -903,3 +903,54 @@ This increment intentionally isolates replay and revocation from the
 larger Authlib protocol integration, browser login handoff, credential
 retention cleanup, audit and external ingress work. Those remain
 subsequent review gates. No production exposure or database migration.
+
+### Phase 2: bounded MCP credential retention (PR #51 candidate)
+
+PR #50 merged at `4c87a5d897c681f924ca140c6ba35b1dac1b170a`.
+Post-merge Source Review CI 49331503119 and Private History Secret
+Audit 49331503237 passed. Owner-reported local regression passed
+with existing warnings, as recorded above.
+
+Internal maintenance service cleanup_mcp_credentials takes a trusted
+user ID and a batch size from 1 through 100. The default development
+retention grace is 24 hours after expiration and after any applicable
+consumption, revocation or consent-decision timestamp. In particular,
+revocation immediately denies use, but does not delete a credential
+before both its expiry and retention grace have elapsed. This policy
+is provisional pending the audit and production retention review.
+
+Each invocation acquires the existing subject write lock before
+selecting candidates, uses a fresh dedicated transaction, and removes
+at most batch_size expired grants, codes and consents per type, plus
+one link per removed grant. Explicitly delete grant links before
+grant rows (including SQLite without foreign-key enforcement); never
+delete a code with a retained linkage. Even an old expired code
+remains available for verified replay while its linked grant remains
+usable. Recent decisions/revocations, live grants, unexpired
+consents, browser sessions, account/workspace data and other users'
+records are untouched. Preserve inconsistent cross-subject links
+rather than guess ownership. Independent token revocation now
+takes the same user lock before mutation to serialize with cleanup.
+No raw credential values returned; only aggregate removal counts.
+Caller must commit or roll back the entire batch. No automatic
+cleanup during issuance, token exchange, or request handling.
+
+Twenty-two expected new SQLite cases (459 total backend tests)
+exercise both enabled and disabled foreign-key enforcement, live
+replay preservation, expiry/retention boundaries, scoped deletion,
+recent decisions and revocations, batching, repeat execution,
+rollback, malformed inputs and inconsistent cross-subject linkage.
+Extend the disposable PostgreSQL proof to retain an artificially
+aged code while its token is live, revoke on replay, and then remove
+the aged grant/link/code atomically without changing the browser
+session. No new database migration or runtime dependency.
+Local and CI execution pending.
+
+This is an internal maintenance primitive, not an enabled scheduler,
+CLI or public endpoint. Future deployment maintenance must select
+subjects from trusted server state, use separate bounded transactions,
+enforce an appropriate job cadence and authorization, monitor
+failures, and coordinate with durable audit policy. Automatic
+maintenance scheduling, audit retention policy, Authlib integration,
+login handoff, and external-use review remain pending. Do not run
+cleanup against the existing production database. No deployment.
