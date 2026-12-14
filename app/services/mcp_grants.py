@@ -150,6 +150,17 @@ def _binding_filters(binding: MCPBinding):
             MCPGrant.resource == binding.resource)
 
 
+def live_mcp_grant_filters(*, token: str, binding: MCPBinding, now):
+    """Shared exact credential predicates for verification and guarded reads."""
+    return (
+        MCPGrant.token_hash == _token_digest(token),
+        *_binding_filters(binding),
+        MCPGrant.revoked_at.is_(None),
+        MCPGrant.issued_at <= now,
+        MCPGrant.expires_at > now,
+    )
+
+
 def verify_mcp_grant(
     db: Session, *, token: str, binding: MCPBinding, required_scope: str,
 ) -> MCPReadPrincipal:
@@ -161,11 +172,7 @@ def verify_mcp_grant(
     now = utc_now()
     row = db.execute(
         select(MCPGrant.user_id, MCPGrant.workspace_id, MCPGrant.scopes).where(
-            MCPGrant.token_hash == _token_digest(token),
-            *_binding_filters(binding),
-            MCPGrant.revoked_at.is_(None),
-            MCPGrant.issued_at <= now,
-            MCPGrant.expires_at > now,
+            *live_mcp_grant_filters(token=token, binding=binding, now=now),
         )
     ).one_or_none()
     if row is None:
