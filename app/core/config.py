@@ -93,6 +93,12 @@ class Settings(BaseSettings):
         validation_alias="ATLAS_INVITATION_DELIVERY_TIMEOUT_SECONDS",
     )
 
+    # Development-only MCP HTTP integration fixture. Never enable on a deployed host.
+    mcp_oauth_dev_enabled: bool = False
+    mcp_oauth_issuer: str = ""
+    mcp_oauth_client_id: str = ""
+    mcp_oauth_redirect_uri: str = ""
+
     workspace_mode: str = "personal"
     ai_provider: str = "none"
     auth_provider: str = "local"
