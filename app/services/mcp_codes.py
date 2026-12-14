@@ -30,6 +30,8 @@ from app.services.auth import AuthContext
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, require_mcp_read_access
 from app.services.mcp_grants import MCPBinding, issue_mcp_grant, lock_mcp_grant_subject
 
+from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
+
 CODE_LIFETIME = timedelta(minutes=2)
 CODE_PATTERN = re.compile(r"mcc_[A-Za-z0-9_-]{64}")
 CHALLENGE_PATTERN = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
@@ -115,12 +117,18 @@ def issue_mcp_code(
     require_mcp_read_access(db, user_id=user_id, workspace_id=workspace_id,
                             granted_scopes=scopes, required_scope=next(iter(scopes)))
     raw = "mcc_" + secrets.token_urlsafe(48)
-    db.add(Code(user_id=user_id, workspace_id=workspace_id, session_id=session_id,
+    code_row = Code(user_id=user_id, workspace_id=workspace_id, session_id=session_id,
                 issuer=registration.binding.issuer, client_id=client_id, resource=resource,
                 redirect_uri=redirect_uri, scopes=" ".join(sorted(scopes)),
                 code_hash=_digest(raw), code_challenge=code_challenge,
-                issued_at=now, expires_at=now + CODE_LIFETIME))
+                issued_at=now, expires_at=now + CODE_LIFETIME)
+    db.add(code_row)
     db.flush()
+    record_mcp_security_event(
+        db, event=SecurityEvent.CODE_ISSUED, actor_kind=ActorKind.BROWSER_USER,
+        actor_user_id=user_id, subject_user_id=user_id, workspace_id=workspace_id,
+        client_id=client_id, code_id=code_row.id,
+    )
     return raw
 
 
@@ -161,12 +169,22 @@ def exchange_mcp_code(
     # expiry while a linked grant may still be usable.
     if row.consumed_at is not None:
         linked = select(MCPCodeGrant.grant_id).where(MCPCodeGrant.code_id == row.id)
-        db.execute(update(MCPGrant).where(
+        grant_id = db.scalar(select(MCPGrant.id).where(
+            MCPGrant.id.in_(linked), MCPGrant.user_id == row.user_id,
+            MCPGrant.workspace_id == row.workspace_id, MCPGrant.issuer == binding.issuer,
+            MCPGrant.client_id == client_id, MCPGrant.resource == resource,
+        ))
+        changed = db.execute(update(MCPGrant).where(
             MCPGrant.id.in_(linked),
             MCPGrant.user_id == row.user_id, MCPGrant.workspace_id == row.workspace_id,
             MCPGrant.issuer == binding.issuer, MCPGrant.client_id == client_id,
             MCPGrant.resource == resource, MCPGrant.revoked_at.is_(None),
         ).values(revoked_at=now))
+        record_mcp_security_event(
+            db, event=SecurityEvent.CODE_REPLAY, actor_kind=ActorKind.PUBLIC_CLIENT,
+            subject_user_id=row.user_id, workspace_id=row.workspace_id, client_id=client_id,
+            code_id=row.id, grant_id=grant_id, affected_count=changed.rowcount or 0,
+        )
         raise MCPCodeReplay("MCP access denied.")
     if row.revoked_at is not None or not row.issued_at <= now < row.expires_at:
         raise _deny()
@@ -180,7 +198,7 @@ def exchange_mcp_code(
     if consumed.rowcount != 1:
         raise _deny()
     grant, token = issue_mcp_grant(db, user_id=row.user_id, workspace_id=row.workspace_id,
-                                   scopes=scopes, binding=binding)
+                                   scopes=scopes, binding=binding, code_id=row.id)
     db.add(MCPCodeGrant(code_id=row.id, grant_id=grant.id))
     db.flush()
     return grant, token
