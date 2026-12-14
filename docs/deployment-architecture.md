@@ -770,3 +770,65 @@ grant audit and management, cleanup and broader rate limiting,
 and actual privacy-filtered MCP reads remain external-use gates.
 Do not expose this development fixture to ChatGPT or real work
 data. No live database migration or deployment performed.
+
+### Phase 2: disposable real-browser validation (PR #49 candidate)
+
+PR #48 merged at `5b90cc9e7f934f3016dc853ae4c3b95b5270e98d`;
+post-merge Source Review CI 49318410487 and Private History Secret
+Audit 49318410501 passed. The 418-test owner regression and
+test-only login fixture correction are recorded above.
+
+Run the opt-in script from the repository root in a dedicated
+development environment:
+
+```powershell
+python -m pip install -r tests/requirements-browser.txt
+python -m playwright install chromium
+python tests/mcp_browser_smoke.py
+# Optional visible Chromium window:
+python tests/mcp_browser_smoke.py --headed
+```
+
+Playwright 1.66.0 is pinned only in the browser test requirements.
+The default browser cache location is used. The standard runtime
+and pytest dependency files are unchanged. A separate CI job installs
+the browser and OS dependencies and executes the same smoke script.
+The normal backend regression remains 418 tests.
+
+The standalone process pre-binds an OS-assigned port on 127.0.0.1,
+creates a new temporary working directory, clears inherited
+application/provider/proxy configuration, creates a disposable
+SQLite database via Alembic, seeds synthetic users and workspaces,
+and generates a short-lived local TLS certificate/key. The issuer
+uses 127.0.0.1 and the independent callback uses localhost on that
+loopback listener. The harness exposes only the reviewed auth/OAuth
+routes and harness-only local login/callback pages. It does not
+start the application's background workers or serve its normal
+frontend. The login test page submits credentials to the actual
+existing /auth/login endpoint. It does not synthesize cookie or
+Origin headers. The browser profile is fresh, with nonlocal
+page requests blocked, and neither a public tunnel nor a real
+account is used. No existing repository .env or database is read
+by the fixture. The server access log is disabled; report only
+stage labels and categorical transport assertions, never raw codes,
+tokens, cookie values or callback URLs. Browser and server close
+and temporary database and certificate files are removed on normal
+completion or handled failure.
+
+The browser context accepts the generated self-signed certificate
+for the two local origins only in this disposable test; no system
+trust store is modified. The independent httpx token client
+verifies TLS against the generated certificate and ignores
+environment proxy settings. Browser certificate trust, production
+TLS/ingress and ChatGPT compatibility are not tested here.
+
+Five expected smoke checkpoints: unauthenticated rejection;
+real login and secure HttpOnly SameSite=Lax cookie with cross-site
+navigation and filtered workspace choices; actual consent form POST
+with correct Origin, origin-only Referer and exact callback;
+independent token exchange with replay denial, exact workspace and
+scope verification; and real denial even with a selected radio.
+No application routes, migration, production configuration or
+runtime dependency change. Local and CI browser execution have
+not yet been verified. This is a development adapter test, not a
+production protocol sign-off. No public exposure or deployment.
