@@ -11,7 +11,7 @@ from html import escape
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -293,7 +293,6 @@ def revoke(request: Request, db: Session = Depends(get_db),
         # A hint is advisory; the sole implemented credential type is access_token.
         revoke_mcp_grant(db, token=fields["token"], binding=registration.binding)
         db.commit()
-        from fastapi import Response
         return Response(status_code=200, headers=_headers())
     except ValueError:
         db.rollback()
