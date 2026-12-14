@@ -137,6 +137,20 @@ def verify_mcp_grant_persistence(email: str) -> None:
             scopes=READ_SCOPES, binding=binding,
         )
         grant_id, workspace_id = grant.id, workspace.id
+        # Issuance must hold the same user lock used by lifecycle changes
+        # until commit. A separate PostgreSQL transaction cannot acquire it.
+        from sqlalchemy.exc import OperationalError
+        with SessionLocal() as contender:
+            try:
+                contender.execute(select(User.id).where(
+                    User.id == user.id,
+                ).with_for_update(nowait=True))
+            except OperationalError as error:
+                require(getattr(error.orig, "sqlstate", None) == "55P03",
+                        "Unexpected MCP subject-lock probe failure.")
+                contender.rollback()
+            else:
+                raise RuntimeError("MCP issuance did not retain the user lock.")
         db.commit()
     with SessionLocal() as db:
         persisted = db.get(MCPGrant, grant_id)
