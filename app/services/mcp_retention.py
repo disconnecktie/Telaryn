@@ -1,7 +1,8 @@
 """Bounded internal maintenance for expired MCP authentication artifacts.
 
-Not a public endpoint or a scheduled job. Only a trusted maintenance
-caller may invoke it, using a dedicated transaction per subject. No
+Not a public endpoint; invoked by the trusted maintenance worker.
+Only a trusted maintenance
+caller may invoke it, using a dedicated bounded transaction per subject. No
 user-facing deletion, browser session cleanup, or audit log deletion.
 """
 from __future__ import annotations
