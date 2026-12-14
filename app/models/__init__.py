@@ -9,6 +9,7 @@ from app.models.mcp_grant import MCPGrant
 from app.models.mcp_authorization_code import MCPAuthorizationCode
 from app.models.mcp_consent import MCPConsent
 from app.models.mcp_code_grant import MCPCodeGrant
+from app.models.mcp_login_handoff import MCPLoginHandoff, MCPLoginHandoffLimit
 from app.models.project import Project
 from app.models.project_ai_policy_event import ProjectAIPolicyEvent
 from app.models.project_lifecycle_event import ProjectLifecycleEvent
@@ -45,6 +46,8 @@ __all__ = [
     "MCPAuthorizationCode",
     "MCPConsent",
     "MCPCodeGrant",
+    "MCPLoginHandoff",
+    "MCPLoginHandoffLimit",
     "Project",
     "ProjectAIPolicyEvent",
     "ProjectLifecycleEvent",
