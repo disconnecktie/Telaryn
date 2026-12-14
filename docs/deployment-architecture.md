@@ -954,3 +954,63 @@ failures, and coordinate with durable audit policy. Automatic
 maintenance scheduling, audit retention policy, Authlib integration,
 login handoff, and external-use review remain pending. Do not run
 cleanup against the existing production database. No deployment.
+
+### Phase 2: Authlib protocol validation (PR #52 candidate)
+
+PR #51 merged at `db3afea7516c16b505e78ea6e68e0a65aa00218a`.
+Post-merge Source Review CI 49340234782 and Private History Secret
+Audit 49340234677 passed. Local test timings/counts for PR #51
+were not separately reported.
+
+Pin Authlib 1.9.11 in the runtime requirements, matching the
+previous synthetic OAuth POC. Source reviewed at upstream
+9e8ec0f504b02c5f27f599f83da5438409176369. The existing FastAPI
+adapter stays development-only and disabled by default. No Flask
+or WSGI integration is introduced.
+
+Use Authlib's AuthorizationServer, registered authorization-code
+grant, public-client validation, and S256 CodeChallenge extension
+through a bounded parsed-request bridge. Existing transport bounds,
+duplicate/unknown parameter rejection, fixed resource, explicit
+callback, canonical S256 challenge, browser cookie and Origin/CSRF
+checks remain in force. Authlib receives only singleton parameters
+after the existing HTTP gate; its exceptions map to generic local
+errors and never supply an untrusted redirect or error description.
+The registered client cannot obtain other scopes, response types,
+grant types or authentication methods.
+
+Token validation looks up a read-only code-proof snapshot by digest
+and exact configured registration, including consumed codes so
+correctly proved replay still reaches the authoritative revocation
+transaction. Authlib S256 verification uses a constant-time
+comparison; the existing exchange service independently rechecks
+binding, proof, subject lock, session, code state and membership.
+No token or code generation, persistence, consumption or revocation
+is delegated to Authlib. Authlib response creation is explicitly
+disabled; Telaryn remains the only credential writer. The revocation
+route uses Authlib public-client validation before the existing
+exact-token revocation service.
+
+Ten expected new protocol/HTTP tests (469 expected backend total):
+invalid registered client, callback, scope, response type, plain
+PKCE and malformed challenge; resolved read scopes; read-only
+validation before consumption and during replay; wrong verifier
+cannot revoke a consumed code's token; and library errors cannot
+provide redirect targets or disclose details. Existing real Chromium,
+PostgreSQL, retention, lifecycle and full backend checks remain in
+place. Owner-reported local verification at implementation head
+`9a5932cfa28cc81dfd26bd0445b6220bb9838c46`: all tests passed
+successfully. Exact local test counts, timings and separate dependency
+check output were not supplied. Exact-head CI passed: Telaryn Private History Secret Audit (49341640965); Telaryn Source Review CI (49341641095).
+Refresh exact-head CI for this documentation-only commit.
+
+Run `python -m pip install -r requirements-dev.txt`,
+`python -m pip check`, `python scripts/audit_python_licenses.py`,
+`python -m pytest tests/test_mcp_oauth.py -q`,
+`python tests/mcp_browser_smoke.py`, and `python -m pytest -q`.
+Authlib has transitive cryptography/joserfc dependencies; inspect
+resolved versions and perform dependency vulnerability review before
+external deployment. Third-party notice updated. No new database
+migration, public resource endpoint, automatic login handoff, audit,
+scheduler or deployment. This is protocol validation integration,
+not a full OAuth conformance certification.
