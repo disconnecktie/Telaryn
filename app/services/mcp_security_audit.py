@@ -1,7 +1,7 @@
 """Record allowlisted security outcomes inside authoritative transactions.
 
-No arbitrary payload, text, URL, identity claims, credential/digest or
-request headers. Actor and subject IDs come from trusted service state.
+No arbitrary payload, free-form description, URL, identity claims,
+credential/digest or request headers. Actor and subject IDs come from trusted service state.
 Public-client events identify a registered client and credential subject,
 not an independently authenticated human or confidential client.
 """
