@@ -56,8 +56,14 @@ def _registration(request: Request):
         origin = _origin(issuer)
         callback = urlsplit(registration.redirect_uri)
         allowed = {value.strip() for value in settings.frontend_origins.split(",")}
+        # Restrict the development fixture to canonical DNS hostnames;
+        # these origins are also interpolated into CSP and redirect headers.
+        hosts = (urlsplit(issuer).netloc, callback.netloc)
+        if any(not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?", host)
+               for host in hosts):
+            raise ValueError("Invalid development host.")
         if (issuer != origin or origin not in allowed or not settings.session_cookie_secure
-                or callback.query or _origin(registration.redirect_uri) == origin
+                or '?' in registration.redirect_uri or _origin(registration.redirect_uri) == origin
                 or str(request.url.scheme) != "https"
                 or request.headers.getlist("host") != [urlsplit(issuer).netloc]):
             raise ValueError("Invalid development adapter configuration.")
@@ -101,7 +107,8 @@ def _parse(raw, required, optional=frozenset()):
 
 async def _form(request: Request):
     """Read a bounded URL-encoded body without multipart or unbounded buffering."""
-    if request.headers.getlist("content-type") != ["application/x-www-form-urlencoded"]:
+    if (request.scope.get("query_string")
+            or request.headers.getlist("content-type") != ["application/x-www-form-urlencoded"]):
         raise HTTPException(400, "Invalid form.", headers=_headers())
     chunks = bytearray()
     async for chunk in request.stream():
