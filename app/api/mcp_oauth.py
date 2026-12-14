@@ -11,7 +11,7 @@ from html import escape
 import re
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -22,9 +22,9 @@ from app.db.session import get_db
 from app.models.mcp_consent import MCPConsent
 from app.services.auth import require_auth_context
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
-from app.services.mcp_codes import MCPCodeRegistration, exchange_mcp_code
+from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
 from app.services.mcp_consent import begin_mcp_consent, decide_mcp_consent, CONSENT_LIFETIME
-from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject
+from app.services.mcp_grants import MCPBinding, lock_mcp_grant_subject, revoke_mcp_grant
 
 router = APIRouter(include_in_schema=False)
 MAX_QUERY = 4096
@@ -266,9 +266,37 @@ def token(request: Request, db: Session = Depends(get_db),
     except ValueError:
         db.rollback()
         return _error()
+    except MCPCodeReplay:
+        # Replay is a successful security mutation but a failed token request.
+        # The dedicated request transaction must commit before returning denial.
+        db.commit()
+        return _error("invalid_grant")
     except MCPAccessDenied:
         db.rollback()
         return _error("invalid_grant")
+
+
+@router.post("/mcp-oauth/revoke")
+def revoke(request: Request, db: Session = Depends(get_db),
+           registration: MCPCodeRegistration = Depends(_registration),
+           raw: str = Depends(_form)):
+    """Revoke one access token; unknown/malformed/already revoked is success."""
+    if (request.headers.get("authorization") is not None
+            or request.cookies or request.headers.get("origin") is not None):
+        return _error()
+    try:
+        fields = _parse(raw, {"client_id", "token"}, {"token_type_hint"})
+        if fields["client_id"] != registration.binding.client_id:
+            return _error("invalid_client")
+        if len(fields["token"]) > 2048 or len(fields.get("token_type_hint", "")) > 128:
+            return _error()
+        # A hint is advisory; the sole implemented credential type is access_token.
+        revoke_mcp_grant(db, token=fields["token"], binding=registration.binding)
+        db.commit()
+        return Response(status_code=200, headers=_headers())
+    except ValueError:
+        db.rollback()
+        return _error()
 
 
 @router.get("/.well-known/oauth-authorization-server")
@@ -279,6 +307,8 @@ def metadata(registration: MCPCodeRegistration = Depends(_registration)):
         "issuer": issuer,
         "authorization_endpoint": issuer + "/mcp-oauth/authorize",
         "token_endpoint": issuer + "/mcp-oauth/token",
+        "revocation_endpoint": issuer + "/mcp-oauth/revoke",
+        "revocation_endpoint_auth_methods_supported": ["none"],
         "response_types_supported": ["code"],
         "response_modes_supported": ["query"],
         "grant_types_supported": ["authorization_code"],

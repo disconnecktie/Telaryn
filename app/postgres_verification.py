@@ -176,7 +176,7 @@ def verify_mcp_code_exchange(email: str) -> None:
     from hashlib import sha256
     from app.services.auth import AuthContext, create_auth_session
     from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
-    from app.services.mcp_codes import MCPCodeRegistration, exchange_mcp_code
+    from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
     from app.services.mcp_consent import begin_mcp_consent, read_mcp_consent, decide_mcp_consent
     from app.services.mcp_grants import MCPBinding, verify_mcp_grant
 
@@ -223,10 +223,17 @@ def verify_mcp_code_exchange(email: str) -> None:
                 "MCP authorization code exchange returned the wrong workspace.")
         try:
             exchange_mcp_code(db, code=code, code_verifier=verifier, **request)
+        except MCPCodeReplay:
+            db.commit()
+        else:
+            raise RuntimeError("MCP authorization code replay succeeded.")
+    with SessionLocal() as db:
+        try:
+            verify_mcp_grant(db, token=token, binding=binding, required_scope=TICKET_READ)
         except MCPAccessDenied:
             pass
         else:
-            raise RuntimeError("MCP authorization code replay succeeded.")
+            raise RuntimeError("MCP replay-linked grant remained usable.")
 
 
 def main() -> None:
