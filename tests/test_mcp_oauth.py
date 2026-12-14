@@ -17,6 +17,8 @@ from app.main import app
 from app.models.mcp_authorization_code import MCPAuthorizationCode
 from app.models.mcp_consent import MCPConsent
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_login_handoff import MCPLoginHandoff, MCPLoginHandoffLimit
+from app.services.mcp_login_handoff import COOKIE_NAME, MAX_HANDOFFS
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
@@ -76,6 +78,7 @@ def fixture(monkeypatch):
                            poolclass=StaticPool)
     Base.metadata.create_all(engine)
     with Session(engine) as db:
+        db.add(MCPLoginHandoffLimit(id=1))
         user = User(email="oauth-owner@example.com", display_name="Owner",
                     password_hash=hash_password(PASSWORD))
         other = User(email="oauth-other@example.com", display_name="Other",
@@ -243,9 +246,19 @@ def test_default_settings_and_discovery(fixture):
 def test_existing_login_required(fixture):
     browser, _, engine, _ = fixture
     response = begin(browser)
-    assert response.status_code == 401
+    assert response.status_code == 200
     assert "Sign in required" in response.text
     assert count(engine, MCPConsent) == 0
+    assert count(engine, MCPLoginHandoff) == 1
+    assert count(engine, MCPGrant) == 0
+    assert count(engine, MCPAuthorizationCode) == 0
+    assert "Secure" in response.headers["set-cookie"]
+    assert "HttpOnly" in response.headers["set-cookie"]
+    assert "SameSite=strict" in response.headers["set-cookie"]
+    assert "Domain=" not in response.headers["set-cookie"]
+    assert "nonce-" in response.headers["content-security-policy"]
+    assert response.headers["referrer-policy"] == "strict-origin"
+    assert set(ConsentHTML(response.text).hidden) == {"handle"}
 
 
 @pytest.mark.parametrize("changes", [
