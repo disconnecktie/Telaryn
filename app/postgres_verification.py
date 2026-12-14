@@ -173,7 +173,13 @@ def verify_mcp_grant_persistence(email: str) -> None:
 def verify_mcp_code_exchange(email: str) -> None:
     """Verify migrated PostgreSQL authorization codes and single-use exchange."""
     from base64 import urlsafe_b64encode
+    from datetime import timedelta
     from hashlib import sha256
+    from app.core.time import utc_now
+    from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
+    from app.models.mcp_code_grant import MCPCodeGrant
+    from app.models.mcp_grant import MCPGrant
+    from app.services.mcp_retention import cleanup_mcp_credentials, MCPCleanupResult, RETENTION_GRACE
     from app.services.auth import AuthContext, create_auth_session
     from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, TICKET_READ
     from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
@@ -215,7 +221,21 @@ def verify_mcp_code_exchange(email: str) -> None:
         code = result.code
         db.commit()
     with SessionLocal() as db:
-        _, token = exchange_mcp_code(db, code=code, code_verifier=verifier, **request)
+        grant, token = exchange_mcp_code(db, code=code, code_verifier=verifier, **request)
+        grant_id = grant.id
+        row = db.scalar(select(Code).where(Code.code_hash == sha256(code.encode("ascii")).hexdigest()))
+        code_id = row.id
+        # Exercise the retention boundary without sleeping or modifying real data.
+        old = utc_now() - RETENTION_GRACE - timedelta(minutes=1)
+        row.issued_at = old - timedelta(minutes=2)
+        row.expires_at = old
+        row.consumed_at = old - timedelta(minutes=1)
+        db.commit()
+    with SessionLocal() as db:
+        require(cleanup_mcp_credentials(db, user_id=user_id) == MCPCleanupResult(),
+                "Retention removed a code linked to a live grant.")
+        require(db.get(MCPCodeGrant, code_id) is not None,
+                "Retention removed a live grant linkage.")
         db.commit()
     with SessionLocal() as db:
         require(verify_mcp_grant(db, token=token, binding=binding,
@@ -234,6 +254,24 @@ def verify_mcp_code_exchange(email: str) -> None:
             pass
         else:
             raise RuntimeError("MCP replay-linked grant remained usable.")
+
+    with SessionLocal() as db:
+        grant = db.get(MCPGrant, grant_id)
+        old = utc_now() - RETENTION_GRACE - timedelta(minutes=1)
+        grant.issued_at = old - timedelta(minutes=15)
+        grant.expires_at = old
+        grant.revoked_at = old
+        db.commit()
+    with SessionLocal() as db:
+        require(cleanup_mcp_credentials(db, user_id=user_id) == MCPCleanupResult(0, 1, 1, 1),
+                "Expired linked credentials were not removed together.")
+        db.commit()
+    with SessionLocal() as db:
+        require(db.get(Code, code_id) is None and db.get(MCPGrant, grant_id) is None
+                and db.get(MCPCodeGrant, code_id) is None,
+                "Retention left an expired credential or linkage.")
+        require(db.get(AuthSession, session_id).revoked_at is None,
+                "Retention changed the browser session.")
 
 
 def main() -> None:
