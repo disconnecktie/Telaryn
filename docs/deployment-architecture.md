@@ -487,11 +487,13 @@ There are no routes, feature exposure, refresh credentials or new
 dependencies. The internal token-based revoke helper is not a
 public revocation endpoint or an account management UI.
 
-Migration a109b010c003 is additive, with candidate parent a108b010c002
-(the inspected existing bootstrap repair revision). Full directory
-enumeration was unavailable via the repository connector; the new
-migration test explicitly checks that the resulting graph has one
-head. Verify this locally before merging. Downgrade removes only
+The initial candidate migration reused revision a109b010c003 and
+incorrectly targeted a108b010c002. Owner's local Alembic heads check
+reported the duplicate revision and actual existing head a116b010c005.
+Replace only our new migration with unique revision c7e137a94d62,
+chained to a116b010c005, and update upgrade/downgrade tests. Existing
+migrations remain unchanged. Verify the corrected single head locally
+before merging. Downgrade removes only
 the new table and invalidates all associated grants; no production
 migration is authorized by this PR.
 
