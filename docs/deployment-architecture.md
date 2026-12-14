@@ -1232,3 +1232,60 @@ activation, or deployment. Production retention, external
 alerting, ingress and dependency security review remain gates.
 Next: authoritative privacy-filtered MCP project/ticket read
 services, initially independent of the public MCP transport.
+
+### Phase 2: privacy-filtered project read services (PR #56 candidate)
+
+PR #55 merged at `274963ee56abfd9ed63f04289f4cb2ab9ebb21fa`;
+post-merge Source Review CI 49422012532 and Private History Secret
+Audit 49422012541 passed. Owner-reported all 508 backend tests passed.
+
+Implement internal list_mcp_projects and get_mcp_project on the
+authoritative Project model. Share the explicit workspace query
+predicate with ordinary browser project queries; preserve browser
+visibility and never invoke the legacy request_workspace fallback
+for MCP. Every operation takes the bearer credential and server-owned
+registration binding from a future trusted adapter, verifies the
+current projects:read grant, and uses its immutable workspace.
+Repeat live credential, account and membership predicates in the
+actual scalar projection query. AI-context eligibility and exact
+workspace are mandatory SQL predicates, not post-query redaction.
+A concurrent authorization change visible to that statement cannot
+return project fields. This does not prevent an already completed
+read from being transmitted after a subsequent revocation; transport
+delivery semantics remain a separate review gate.
+
+Return only public reference, name, target date and archive status
+in list entries. Detail additionally includes description, purpose,
+and why-it-matters, each limited to 2000 characters in the returned
+result with explicit truncated-field names. The query selects only
+these bounded fields, never a full ORM object or relationship.
+No internal IDs, local sequential reference numbers, owner metadata,
+ticket counts, histories, archive notes or hidden totals. Names
+are bounded to the existing 200-character schema limit.
+Default to active projects; explicit include_archived=true permits
+only AI-enabled archived projects. Private, foreign, absent and
+excluded archived detail requests produce the same not-found
+outcome. Archived access does not override AI privacy.
+
+List pages default to 20 rows with a maximum of 50. Use the
+existing opaque public reference as a lexical keyset boundary;
+fetch one extra eligible row to decide whether a next cursor exists.
+No offset, global count, cursor existence lookup or hidden-row
+metadata. Cursors are not authorization tokens and do not require
+the referenced row to exist; every request reapplies all predicates.
+Concurrent inserts, archive changes and privacy changes can alter
+later pages; no immutable multi-request snapshot is promised.
+
+Twenty-six expected new SQLite cases (534 expected backend total)
+cover workspace separation even with overlapping local numbers,
+AI-private data, eligible-only pagination, archive opt-in, explicit
+bounded projection, indistinguishable hidden detail requests, live
+credential and membership changes, invalid inputs and privacy
+changes. Include a test changing grant state between initial
+verification and data selection. Disposable PostgreSQL proof
+checks privacy, bounded detail, and credential revocation.
+No new migration, runtime dependency, external transport,
+production activation, or deployment. Local and CI execution
+pending. Ticket reads, child records, filtered aggregates,
+transport-level input schemas, tool audit attribution and
+end-to-end external compatibility remain separate increments.
