@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.core.time import utc_now
 from app.models.mcp_grant import MCPGrant
+from app.models.user import User
 from app.services.mcp_authorization import (
     MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
 )
@@ -46,6 +47,45 @@ def _token_digest(token: str) -> str:
     return sha256(token.encode("ascii")).hexdigest()
 
 
+def lock_mcp_grant_subject(db: Session, *, user_id: int) -> bool:
+    """Serialize issuance with supported account/membership lifecycle writes.
+
+    An unchanged UPDATE takes the user-row write lock in PostgreSQL and
+    the writer lock in SQLite. Keep the lock through the caller's commit
+    or rollback. Preserve the existing account update timestamp.
+    """
+    if type(user_id) is not int or user_id <= 0:
+        return False
+    result = db.execute(
+        update(User).where(User.id == user_id)
+        .values(updated_at=User.updated_at)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
+def revoke_mcp_grants_for_subject(
+    db: Session, *, user_id: int, workspace_id: int | None = None,
+) -> int:
+    """Invalidate existing grants inside the authoritative lifecycle transaction.
+
+    The caller must hold the subject lock before the lifecycle change.
+    Omitting workspace_id deliberately revokes all grants for this user;
+    providing it limits revocation to that exact workspace. No commit here.
+    """
+    if (type(user_id) is not int or user_id <= 0
+            or (workspace_id is not None
+                and (type(workspace_id) is not int or workspace_id <= 0))):
+        raise ValueError("Invalid MCP revocation subject.")
+    filters = [MCPGrant.user_id == user_id, MCPGrant.revoked_at.is_(None)]
+    if workspace_id is not None:
+        filters.append(MCPGrant.workspace_id == workspace_id)
+    result = db.execute(
+        update(MCPGrant).where(*filters).values(revoked_at=utc_now())
+    )
+    return result.rowcount or 0
+
+
 def issue_mcp_grant(
     db: Session, *, user_id: int, workspace_id: int,
     scopes: frozenset[str], binding: MCPBinding,
@@ -55,6 +95,8 @@ def issue_mcp_grant(
     Caller must commit successfully before delivering the token externally.
     """
     if not isinstance(scopes, frozenset) or not scopes:
+        raise MCPAccessDenied("MCP access denied.")
+    if not lock_mcp_grant_subject(db, user_id=user_id):
         raise MCPAccessDenied("MCP access denied.")
     require_mcp_read_access(
         db, user_id=user_id, workspace_id=workspace_id,
