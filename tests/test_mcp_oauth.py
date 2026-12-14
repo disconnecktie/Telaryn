@@ -104,10 +104,15 @@ def fixture(monkeypatch):
             yield db
 
     app.dependency_overrides[get_db] = test_db
+    # Deliberately do not enter the application lifespan: its background
+    # workers use the application engine rather than our dependency override.
+    browser = TestClient(app, base_url=ISSUER)
+    client = TestClient(app, base_url=ISSUER)
     try:
-        with TestClient(app, base_url=ISSUER) as browser, TestClient(app, base_url=ISSUER) as client:
-            yield browser, client, engine, ids
+        yield browser, client, engine, ids
     finally:
+        browser.close()
+        client.close()
         app.dependency_overrides.pop(get_db, None)
         engine.dispose()
 
@@ -357,5 +362,32 @@ def test_form_transport_bounds(fixture):
 @pytest.mark.parametrize("base", ["http://telaryn.example.test", "https://foreign.example.test"])
 def test_host_and_https_binding(fixture, base):
     _, _, _, _ = fixture
-    with TestClient(app, base_url=base) as client:
+    client = TestClient(app, base_url=base)
+    try:
         assert client.get(METADATA).status_code == 404
+    finally:
+        client.close()
+
+
+def test_post_query_and_duplicate_fields_rejected(fixture):
+    browser, client, engine, (alpha, *_) = fixture
+    login(browser)
+    page = begin(browser)
+    data = ConsentHTML(page.text).hidden | {"decision": "approve", "workspace_id": str(alpha)}
+    assert browser.post(DECISION + "?scope=tickets:write", data=data,
+                        headers=ORIGIN, follow_redirects=False).status_code == 400
+    assert browser.post(DECISION, content=urlencode(data) + "&decision=deny",
+                        headers=ORIGIN | {"Content-Type": "application/x-www-form-urlencoded"},
+                        follow_redirects=False).status_code == 400
+    assert count(engine, MCPAuthorizationCode) == 0
+    assert approve(browser, page, alpha).status_code == 303
+    assert client.post(TOKEN + "?code=unexpected", data={"code": "x"}).status_code == 400
+
+
+def test_disabled_token_and_decision_do_not_touch_database(fixture, monkeypatch):
+    _, client, engine, _ = fixture
+    monkeypatch.setattr(settings, "mcp_oauth_dev_enabled", False)
+    for path in (TOKEN, DECISION):
+        assert client.post(path, data={"code": "x"}).status_code == 404
+    assert count(engine, MCPConsent) == 0
+    assert count(engine, MCPGrant) == 0
