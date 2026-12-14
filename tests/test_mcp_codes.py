@@ -23,9 +23,9 @@ from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import AuthContext, create_auth_session
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, PROJECT_READ, TICKET_READ
-from app.services.mcp_codes import MCPCodeRegistration, issue_mcp_code, exchange_mcp_code
+from app.services.mcp_codes import MCPCodeRegistration, MCPCodeReplay, issue_mcp_code, exchange_mcp_code
 from app.services.mcp_grants import (
-    MCPBinding, verify_mcp_grant, lock_mcp_grant_subject, revoke_mcp_grants_for_subject,
+    MCPBinding, issue_mcp_grant, verify_mcp_grant, lock_mcp_grant_subject, revoke_mcp_grants_for_subject,
 )
 
 BINDING = MCPBinding("https://auth.example.test/", "code-test", "https://mcp.example.test/mcp")
@@ -93,8 +93,11 @@ def test_code_digest_pkce_and_exact_workspace(subject):
     assert grant.workspace_id == bravo
     with pytest.raises(MCPAccessDenied):
         verify_mcp_grant(db, token=token, binding=BINDING, required_scope=TICKET_READ)
-    with pytest.raises(MCPAccessDenied):
+    with pytest.raises(MCPCodeReplay):
         exchange(db, raw)
+    db.commit()
+    with pytest.raises(MCPAccessDenied):
+        verify_mcp_grant(db, token=token, binding=BINDING, required_scope=PROJECT_READ)
     assert db.scalar(select(func.count()).select_from(MCPGrant)) == 1
     assert db.scalar(select(Code.consumed_at)) is not None
 
@@ -238,7 +241,11 @@ def test_code_migration_is_additive(tmp_path, monkeypatch):
             browser, _ = create_auth_session(db, user, workspace_id=workspace.id)
             raw = issue(db, AuthContext(user=user, workspace=workspace, session=browser), workspace.id)
             db.commit()
-            _, token = exchange(db, raw)
+            # This historical migration predates the code/grant link.
+            # Exercise its independent grant table without invoking the
+            # current exchange service against an obsolete schema.
+            _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                       scopes=READ_SCOPES, binding=BINDING)
             db.commit()
         command.downgrade(config, "c7e137a94d62")
         assert "mcp_authorization_codes" not in inspect(engine).get_table_names()
