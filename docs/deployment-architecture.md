@@ -1221,7 +1221,11 @@ worker retry/shutdown, and migration round-trip. Extend the
 disposable PostgreSQL proof to run concurrent independent
 sessions against the migrated singleton and verify one committed
 batch and persisted deletion. Existing Chromium regression
-remains unchanged. Local and CI execution pending.
+remains unchanged. Owner-reported full backend regression at implementation head
+`ae42ae7a5c770eea7fb7d1dc2e30126823eca07a`: all 508 tests passed.
+Separate local browser output, warning counts and timings were not supplied.
+Exact-head CI passed: Telaryn Source Review CI (49399042060); Telaryn Private History Secret Audit (49399042138).
+Refresh exact-head CI for this documentation-only commit.
 
 No new runtime dependency, public endpoint, production cleanup
 activation, or deployment. Production retention, external
