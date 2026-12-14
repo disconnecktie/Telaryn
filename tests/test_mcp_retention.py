@@ -14,6 +14,7 @@ from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
 from app.models.mcp_code_grant import MCPCodeGrant
 from app.models.mcp_consent import MCPConsent
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_security_event import MCPSecurityEvent
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
@@ -240,3 +241,32 @@ def test_invalid_cleanup_parameters_fail_closed(subjects, user_id, batch_size):
 def test_missing_subject_is_noop(subjects):
     db, _, _ = subjects
     assert cleanup_mcp_credentials(db, user_id=999999) == MCPCleanupResult()
+
+
+def test_cleanup_preserves_audit_history_and_rolls_back_with_audit(subjects, now):
+    db, auth, _ = subjects
+    item = consent(db, auth, "deny")
+    raw = issue(db, auth)
+    grant, _ = exchange(db, raw)
+    for row in (item, code_row(db, raw), grant):
+        age(row, now - RETENTION_GRACE)
+    db.commit()
+    before = count(db, MCPSecurityEvent)
+    assert before == 3
+    assert cleanup_mcp_credentials(db, user_id=auth.user.id) == MCPCleanupResult(1, 1, 1, 1)
+    assert count(db, MCPSecurityEvent) == before + 1
+    db.rollback()
+    assert count(db, MCPSecurityEvent) == before
+    assert count(db, MCPGrant) == 1
+    assert cleanup_mcp_credentials(db, user_id=auth.user.id) == MCPCleanupResult(1, 1, 1, 1)
+    db.commit()
+    assert count(db, MCPGrant) == count(db, Code) == count(db, MCPConsent) == 0
+    events = list(db.scalars(select(MCPSecurityEvent).order_by(MCPSecurityEvent.id)))
+    assert [e.event for e in events] == ["consent_denied", "code_issued", "grant_issued", "credential_cleanup"]
+    assert events[-1].actor_kind == "maintenance"
+    assert events[-1].actor_user_id is None
+    assert events[-1].subject_user_id == auth.user.id
+    assert events[-1].affected_count == 4
+    assert cleanup_mcp_credentials(db, user_id=auth.user.id) == MCPCleanupResult()
+    db.commit()
+    assert count(db, MCPSecurityEvent) == before + 1
