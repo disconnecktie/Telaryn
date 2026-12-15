@@ -205,10 +205,19 @@ def verify_mcp_transport_grant(db: Session, *, token: str, binding: MCPBinding) 
                              transport=True)
 
 
-def _verify_mcp_grant(db, *, token, binding, required_scope, transport=False):
+def verify_mcp_transport_attribution(db: Session, *, token: str, binding: MCPBinding):
+    """Return the verified principal and internal grant ID from the same lookup.
+
+    Attribution survives later revocation/cleanup; it never authorizes a tool.
+    """
+    return _verify_mcp_grant(db, token=token, binding=binding, required_scope=None,
+                             transport=True, attribution=True)
+
+
+def _verify_mcp_grant(db, *, token, binding, required_scope, transport=False, attribution=False):
     now = utc_now()
     row = db.execute(
-        select(MCPGrant.user_id, MCPGrant.workspace_id, MCPGrant.scopes).where(
+        select(MCPGrant.user_id, MCPGrant.workspace_id, MCPGrant.scopes, MCPGrant.id.label("grant_id")).where(
             *live_mcp_grant_filters(token=token, binding=binding, now=now),
         )
     ).one_or_none()
@@ -217,10 +226,11 @@ def _verify_mcp_grant(db, *, token, binding, required_scope, transport=False):
     scopes = frozenset(row.scopes.split(" "))
     if transport:
         required_scope = min(scopes) if scopes else None
-    return require_mcp_read_access(
+    principal = require_mcp_read_access(
         db, user_id=row.user_id, workspace_id=row.workspace_id,
         granted_scopes=scopes, required_scope=required_scope,
     )
+    return (principal, row.grant_id) if attribution else principal
 
 
 def revoke_mcp_grant(db: Session, *, token: str, binding: MCPBinding) -> None:

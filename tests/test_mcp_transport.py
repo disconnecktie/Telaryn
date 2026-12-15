@@ -17,6 +17,8 @@ from app.core.config import settings
 from app.core.time import utc_now
 from app.db.base import Base
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_security_event import MCPSecurityEvent
+from app.services.mcp_security_audit import ReadToolName
 from app.models.project import Project
 from app.models.ticket import Ticket
 from app.models.acceptance_criterion import AcceptanceCriterion
@@ -466,3 +468,97 @@ def test_unsupported_tool_call_envelope(work):
     ):
         response = post(client, tickets, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params})
         assert response.status_code == 400 and MARKER not in response.text
+
+
+def read_audits(engine):
+    with Session(engine) as db:
+        return db.scalars(select(MCPSecurityEvent).where(MCPSecurityEvent.event == "read_tool")
+                          .order_by(MCPSecurityEvent.id)).all()
+
+
+def test_audit_registry_matches_tools():
+    assert {name.value for name in ReadToolName} == {tool.name for tool in TOOLS}
+
+
+def test_durable_metadata_only_audit(work):
+    client, engine, projects, tickets, both = work
+    with Session(engine) as db:
+        user_id = db.scalar(select(User.id))
+        grants = {g.scopes: (g.id, g.workspace_id) for g in db.scalars(select(MCPGrant)
+                  .where(MCPGrant.resource == BINDING.resource))}
+    for token, tool, args in (
+        (projects, "telaryn_list_projects", {}),
+        (tickets, "telaryn_get_ticket", {"public_reference": VISIBLE_TICKET}),
+        (projects, "telaryn_list_tickets", {}),
+        (tickets, "telaryn_list_tickets", {"cursor": MARKER}),
+        (both, "telaryn_get_ticket", {"public_reference": PRIVATE_TICKET}),
+    ):
+        call(client, token, tool, args)
+    rows = read_audits(engine)
+    assert [r.tool_outcome for r in rows] == ["success", "success", "access_denied",
+                                             "invalid_arguments", "not_found"]
+    assert [r.tool_name for r in rows] == ["telaryn_list_projects", "telaryn_get_ticket",
+                                          "telaryn_list_tickets", "telaryn_list_tickets",
+                                          "telaryn_get_ticket"]
+    for row, scope in zip(rows, (PROJECT_READ, TICKET_READ, PROJECT_READ, TICKET_READ,
+                                "projects:read tickets:read")):
+        assert (row.grant_id, row.workspace_id) == grants[scope]
+        assert row.subject_user_id == user_id and row.client_id == CLIENT
+        assert row.actor_kind == "public_client" and row.actor_user_id is None
+        assert row.consent_id is None and row.code_id is None and row.affected_count == 1
+        data = repr({col.name: getattr(row, col.name) for col in row.__table__.columns})
+        assert all(value not in data for value in (MARKER, VISIBLE_TICKET, PRIVATE_TICKET,
+                                                    projects, tickets, both))
+    # Discovery and invalid credentials are not attributed tool calls.
+    post(client, both, {"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+    assert post(client, "mcp_" + "a"*64, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                "params": {"name": "telaryn_list_projects"}}).status_code == 401
+    assert len(read_audits(engine)) == 5
+
+
+def test_revoked_grant_call_still_attributed(work, monkeypatch):
+    client, engine, _, tickets, _ = work
+    original = TelarynReadMCP._invoke
+    with Session(engine) as db:
+        grant_id = db.scalar(select(MCPGrant.id).where(MCPGrant.scopes == TICKET_READ,
+                                                       MCPGrant.resource == BINDING.resource))
+    def revoke(self, tool, token, arguments):
+        with Session(engine) as db:
+            revoke_mcp_grant(db, token=token, binding=BINDING)
+            db.commit()
+        return original(self, tool, token, arguments)
+    monkeypatch.setattr(TelarynReadMCP, "_invoke", revoke)
+    assert call(client, tickets, "telaryn_list_tickets")["isError"]
+    row, = read_audits(engine)
+    assert row.grant_id == grant_id and row.tool_outcome == "access_denied"
+
+
+def test_audit_commit_failure_withholds_data(work, monkeypatch, caplog):
+    client, engine, _, tickets, _ = work
+    original_commit = Session.commit
+    def fail_audit_commit(self):
+        if self.info.get("audit_test"):
+            raise RuntimeError(MARKER)
+        return original_commit(self)
+    import app.api.mcp_read_tools as adapters
+    original_record = adapters.record_mcp_security_event
+    def record(db, **kwargs):
+        original_record(db, **kwargs)
+        db.info["audit_test"] = True
+    monkeypatch.setattr(adapters, "record_mcp_security_event", record)
+    monkeypatch.setattr(Session, "commit", fail_audit_commit)
+    result = call(client, tickets, "telaryn_get_ticket", {"public_reference": VISIBLE_TICKET})
+    assert result["isError"] and "structuredContent" not in result
+    assert result["content"][0]["text"] == "Tool execution failed."
+    assert MARKER not in caplog.text
+    assert not read_audits(engine)
+
+
+def test_unexpected_failure_is_attributed(work, monkeypatch):
+    client, engine, _, tickets, _ = work
+    def fail(*args):
+        raise RuntimeError(MARKER)
+    monkeypatch.setattr(TelarynReadMCP, "_invoke", fail)
+    assert call(client, tickets, "telaryn_list_tickets")["isError"]
+    row, = read_audits(engine)
+    assert row.tool_outcome == "unexpected_failure"

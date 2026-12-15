@@ -26,5 +26,8 @@ class MCPSecurityEvent(Base):
     consent_id: Mapped[int | None] = mapped_column(nullable=True)
     code_id: Mapped[int | None] = mapped_column(nullable=True)
     grant_id: Mapped[int | None] = mapped_column(nullable=True)
+    # Only tool-call events populate these closed classification fields.
+    tool_name: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    tool_outcome: Mapped[str | None] = mapped_column(String(32), nullable=True)
     affected_count: Mapped[int] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), index=True)

@@ -1509,3 +1509,40 @@ content and intentionally excluded; project summaries can be composed
 by clients from these bounded reads without a separate aggregate tool.
 External OAuth/client compatibility, dependency security review, rate
 limits, timeouts and deployment approval remain outstanding.
+
+
+### TKT-137: durable MCP read-tool audit attribution
+
+PR #65 merged at `d82f48b8e334188e66cfbc26011e19b30f58e60f`.
+Owner-reported regression: 738 passing tests; pre-merge CI and owner-reported
+post-merge checks passed.
+
+The existing metadata-only MCP security event table gains nullable tool
+name and outcome fields. Existing event rows remain intact. The authenticated
+SDK context carries internal subject, workspace and grant identifiers derived
+from the same persisted grant verification. These identifiers are never
+returned as tool output and are not a substitute for independent per-call
+authorization. Completed calls to known tools by authenticated clients record
+the allowlisted tool name, categorical outcome, registered client, subject,
+workspace and grant. This includes scope denials, invalid arguments, hidden
+or absent resources, and sanitized execution failures. No arguments,
+references, content, credentials or raw errors are stored. Unknown methods,
+unknown tool names and failed transport authentication are not attributable
+tool calls. A success is an operation outcome, not confirmation of delivery.
+
+The tool result is withheld if its audit transaction fails; diagnostics
+record only the fixed operation and audit-failure category. Attribution
+remains available if a verified grant is revoked between authentication and
+service execution. Cancellation before the audit commit may prevent a record;
+no successful data result is deliberately released before that commit.
+The migration is additive; downgrade loses the tool classification but
+preserves event rows. Audit retention policy, storage/rate bounds and
+database timeouts remain external activation gates. No new tool, write
+capability for MCP clients, dependency, gateway change or production
+activation is introduced.
+
+Fourteen expected new backend cases cover audit writer validation, migration
+preservation, durable HTTP-level attribution, registry consistency,
+revocation and audit failure. Expected regression: 752. Migrated PostgreSQL
+verification also checks durable attribution after revocation. Execution and
+review remain required before merge.

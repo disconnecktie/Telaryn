@@ -5,6 +5,7 @@ from typing import Callable, Literal
 
 from mcp import types
 from mcp.server.auth.middleware.auth_context import get_access_token
+from mcp.server.auth.provider import AccessToken
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -12,6 +13,9 @@ from starlette.concurrency import run_in_threadpool
 from app.core.diagnostics import log_diagnostic_event
 from app.services.mcp_authorization import MCPAccessDenied, PROJECT_READ, TICKET_READ
 from app.services.mcp_grants import MCPBinding
+from app.services.mcp_security_audit import (
+    ActorKind, ReadToolName, ReadToolOutcome, SecurityEvent, record_mcp_security_event,
+)
 from app.services import mcp_project_reads as projects
 from app.services import mcp_ticket_reads as tickets
 from app.services import mcp_ticket_child_reads as children
@@ -112,6 +116,13 @@ TOOLS = (
 TOOL_BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
+class AttributedAccessToken(AccessToken):
+    """Internal verifier output only; never serialized to the MCP client."""
+    subject_user_id: int = Field(gt=0, strict=True, repr=False)
+    workspace_id: int = Field(gt=0, strict=True, repr=False)
+    grant_id: int = Field(gt=0, strict=True, repr=False)
+
+
 def _error(message):
     return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=message)])
 
@@ -126,7 +137,7 @@ class TelarynReadMCP(FastMCP):
 
     def _token(self):
         credential = get_access_token()
-        if (credential is None or credential.resource != self.binding.resource
+        if (not isinstance(credential, AttributedAccessToken) or credential.resource != self.binding.resource
                 or credential.client_id != self.binding.client_id):
             return None
         return credential
@@ -146,34 +157,58 @@ class TelarynReadMCP(FastMCP):
                 raise RuntimeError("Unexpected tool result.")
             return result.model_dump(mode="json")
 
+    def _audit(self, tool, credential, outcome):
+        # Use the transport-authenticated attribution even if the grant was
+        # revoked or removed before the independent service authorization.
+        # No request data, token, reference, or returned content is stored.
+        with self.session_factory() as db:
+            record_mcp_security_event(
+                db, event=SecurityEvent.READ_TOOL, actor_kind=ActorKind.PUBLIC_CLIENT,
+                subject_user_id=credential.subject_user_id, workspace_id=credential.workspace_id,
+                grant_id=credential.grant_id, client_id=self.binding.client_id,
+                tool_name=ReadToolName(tool.name), tool_outcome=outcome,
+            )
+            db.commit()
+
     async def call_tool(self, name, arguments):
         tool = TOOL_BY_NAME.get(name)
         credential = self._token()
-        if tool is None or credential is None or tool.scope not in credential.scopes:
+        if tool is None or credential is None:
             return _error("Tool unavailable or insufficient permission.")
-        outcome = "unexpected_failure"
+        outcome = ReadToolOutcome.UNEXPECTED_FAILURE
         try:
+            if tool.scope not in credential.scopes:
+                raise MCPAccessDenied("Permission denied.")
             if type(arguments) is not dict:
-                raise ValueError("Invalid arguments.")
-            validated = tool.args.model_validate(arguments).model_dump()
-            result = await run_in_threadpool(self._invoke, tool, credential.token, validated)
-            response = types.CallToolResult(
-                isError=False, structuredContent=result,
-                content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=True))],
-            )
-            outcome = "success"
-            return response
+                response = _error("Invalid tool arguments.")
+                outcome = ReadToolOutcome.INVALID_ARGUMENTS
+            else:
+                validated = tool.args.model_validate(arguments).model_dump()
+                result = await run_in_threadpool(self._invoke, tool, credential.token, validated)
+                response = types.CallToolResult(
+                    isError=False, structuredContent=result,
+                    content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=True))],
+                )
+                outcome = ReadToolOutcome.SUCCESS
         except (ValidationError, projects.MCPProjectInputError, tickets.MCPTicketInputError):
-            outcome = "invalid_arguments"
-            return _error("Invalid tool arguments.")
+            outcome = ReadToolOutcome.INVALID_ARGUMENTS
+            response = _error("Invalid tool arguments.")
         except MCPAccessDenied:
-            outcome = "access_denied"
-            return _error("Tool unavailable or insufficient permission.")
+            outcome = ReadToolOutcome.ACCESS_DENIED
+            response = _error("Tool unavailable or insufficient permission.")
         except (projects.MCPProjectNotFound, tickets.MCPTicketNotFound, children.MCPChildNotFound):
-            outcome = "not_found"
-            return _error("Resource not found.")
+            outcome = ReadToolOutcome.NOT_FOUND
+            response = _error("Resource not found.")
         except Exception:
-            # Never send or log raw exception strings, SQL, arguments or data.
+            response = _error("Tool execution failed.")
+
+        # Never release a successful result if its audit transaction fails.
+        # A recorded success is a completed tool operation, not proof the
+        # client received the response. Cancellation may prevent a record.
+        try:
+            await run_in_threadpool(self._audit, tool, credential, outcome)
+        except Exception:
+            log_diagnostic_event("mcp_read_tool", operation=tool.name, outcome="audit_failure")
             return _error("Tool execution failed.")
-        finally:
-            log_diagnostic_event("mcp_read_tool", operation=tool.name, outcome=outcome)
+        log_diagnostic_event("mcp_read_tool", operation=tool.name, outcome=outcome.value)
+        return response
