@@ -1,7 +1,9 @@
 /* Pending-review treatment shared by draft and existing-ticket AI workflows. */
 .atlas-review-progress {
   display: inline-flex;
-  min-width: 230px;
+  min-width: 0;
+  flex-wrap: wrap;
+  box-sizing: border-box;
   max-width: 100%;
   min-height: 42px;
   align-items: center;
@@ -18,7 +20,8 @@
   min-width: 0;
   font-size: 13px;
   font-weight: 700;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .atlas-thinking-mark {
@@ -113,4 +116,13 @@ html[data-theme="kruszynko"] .atlas-review-cancel-button {
     animation: none;
     opacity: 0.75;
   }
+}
+
+.atlas-review-elapsed {
+  flex: none;
+  font: 700 0.875rem ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, currentColor 8%, transparent);
 }

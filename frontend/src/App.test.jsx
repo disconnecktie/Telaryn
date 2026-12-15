@@ -246,6 +246,26 @@ describe('Telaryn application smoke tests', () => {
     arrangeApi()
   })
 
+  test('closing a ticket keeps its review running and reopening restores cancellation', async () => {
+    const user = await renderAtlas()
+    createAIReview.mockImplementationOnce((_id, { signal }) => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(new Error('Ticket review cancelled')))
+    }))
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    await user.click(screen.getByRole('button', { name: 'Review w/ Telaryn AI' }))
+    await user.click(screen.getByRole('button', { name: 'Continue with AI' }))
+    expect(await screen.findByRole('timer')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Close ticket' }))
+    expect(createAIReview.mock.lastCall[1].signal.aborted).toBe(false)
+    await user.click(screen.getByRole('button', { name: 'Open' }))
+    expect(await screen.findByRole('timer')).toBeVisible()
+    expect(createAIReview).toHaveBeenCalledTimes(1)
+    await user.click(screen.getByRole('button', { name: 'Cancel Review' }))
+    expect(await screen.findByText('Ticket review cancelled')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry Telaryn AI Review' })).toBeEnabled()
+    expect(screen.queryByRole('timer')).toBeNull()
+  })
+
   test('restores the authenticated view and ticket without submitting interrupted edits', async () => {
     window.sessionStorage.setItem('atlas-location:1:1', JSON.stringify({
       view: 'about', ticketId: 22, projectId: 1, interruptedEdits: true,

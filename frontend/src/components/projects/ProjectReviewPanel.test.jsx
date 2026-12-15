@@ -1,5 +1,5 @@
 // Protects explicit generation, freshness, evidence, and advisory-only Project Review behavior.
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -451,4 +451,40 @@ test("edits structured subtask descriptions and removes unwanted children before
     }),
   }));
   expect(applyProjectReview).not.toHaveBeenCalled();
+});
+
+test.each(["completed", "timed_out"])("restores a running review and handles %s over prior results", async (status) => {
+  vi.useFakeTimers();
+  try {
+    const started_at = new Date(Date.now() - 65000).toISOString();
+    const running = { ...completedReview, id: 10, started_at, status: "running", completed_at: null, result: null };
+    const terminal = status === "completed"
+      ? { ...completedReview, id: 10, result: { ...completedReview.result, summary: "New assessment" } }
+      : { ...running, status, safe_error_category: "provider_timeout" };
+    getProjectReviews.mockResolvedValueOnce([running, completedReview])
+      .mockResolvedValue([terminal, completedReview]);
+    const view = render(<ProjectReviewPanel project={project} tickets={tickets} onOpenTicket={vi.fn()} />);
+    await act(async () => {});
+    expect(screen.getByRole("timer")).toHaveTextContent("01:05");
+    expect(screen.getByRole("timer").closest('[role="status"]')).toBeNull();
+    expect(screen.getByRole("button", { name: /Review in progress/ })).toBeDisabled();
+    expect(screen.getByText(completedReview.result.summary)).toBeVisible();
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.getByRole("timer")).toHaveTextContent("01:06");
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(screen.queryByRole("timer")).toBeNull();
+    expect(screen.getByRole("button", { name: "Review Again" })).toBeEnabled();
+    if (status === "completed") {
+      expect(screen.getByText("New assessment")).toBeVisible();
+      expect(screen.getByText(/Updated results are available/)).toBeVisible();
+    } else {
+      expect(screen.getByRole("alert")).toHaveTextContent(/deadline.*previous results.*retry/);
+      expect(screen.getByText(completedReview.result.summary)).toBeVisible();
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(4000));
+    expect(getProjectReviews).toHaveBeenCalledTimes(2);
+    view.unmount();
+  } finally {
+    vi.useRealTimers();
+  }
 });

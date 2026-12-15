@@ -703,3 +703,30 @@
   width: 100%;
   box-sizing: border-box;
 }
+
+.project-review-feedback {
+  margin-top: 14px;
+  min-width: 0;
+}
+
+.project-review-feedback .atlas-review-progress {
+  padding: 12px;
+  border-inline-start: 4px solid currentColor;
+}
+
+.project-review-feedback p {
+  margin: 6px 0 0;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+
+.project-review-feedback .atlas-review-progress.compact {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.project-review-title-row .previous-result {
+  color: #61450c;
+  background: #fff1ca;
+}

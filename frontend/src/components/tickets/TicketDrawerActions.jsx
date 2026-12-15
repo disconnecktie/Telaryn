@@ -8,6 +8,7 @@ function TicketDrawerActions({
   canChangeStatus,
   canReview,
   reviewing,
+  reviewStartedAt,
   hasReviewError,
   onStartChangingStatus,
   onReview,
@@ -27,7 +28,7 @@ function TicketDrawerActions({
       )}
 
       {canReview && (reviewing ? (
-        <AtlasReviewProgress onCancel={onCancelReview} compact />
+        <AtlasReviewProgress startedAt={reviewStartedAt} label="Reviewing this ticket…" onCancel={onCancelReview} compact />
       ) : (
         <button
           className="ai-button atlas-ai-review-button"
@@ -46,4 +47,3 @@ function TicketDrawerActions({
 }
 
 export default TicketDrawerActions;
-

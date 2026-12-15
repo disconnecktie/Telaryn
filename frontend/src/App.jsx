@@ -15,6 +15,7 @@ import NewTicketModal from "./components/tickets/NewTicketModal";
 import SubtasksSection from "./components/tickets/SubtasksSection";
 import TicketActivitySection from "./components/tickets/TicketActivitySection";
 import TicketDetailsSection, { TicketPublicReference } from "./components/tickets/TicketDetailsSection";
+import { useTicketReviews } from "./components/tickets/useTicketReviews";
 import TicketAIReviewSection from "./components/tickets/TicketAIReviewSection";
 import TicketDrawer from "./components/tickets/TicketDrawer";
 import TicketDrawerRelatedContent from "./components/tickets/TicketDrawerRelatedContent";
@@ -57,7 +58,6 @@ import {
   archiveProject as archiveProjectRequest,
   cancelWorkIntake,
   classifyArchivedProject,
-  createAIReview,
   createProgressReview,
   createProject,
   createTicket,
@@ -204,12 +204,11 @@ function App({ initialLogin = false }) {
   const drawerRequestVersion = useRef(0);
 
   // Existing-ticket AI review is always advisory until the user applies choices.
-  const [aiReview, setAIReview] = useState(null);
-  const [aiReviewLoading, setAIReviewLoading] = useState(false);
-  const [aiReviewError, setAIReviewError] = useState(null);
+  const {
+    aiReview, aiReviewLoading, aiReviewError, reviewStartedAt, selectedReviewCriteria,
+    runAIReview, resetReviews, cancelAIReview, setAIReviewError, discardReview, toggleReviewCriterion,
+  } = useTicketReviews(selectedTicket?.id);
   const [applyingReview, setApplyingReview] = useState(false);
-  const aiReviewRequestRunning = useRef(false);
-  const aiReviewAbortController = useRef(null);
   const applyReviewRequestRunning = useRef(false);
   const [pendingAITransmission, setPendingAITransmission] = useState(null);
 
@@ -339,7 +338,6 @@ function App({ initialLogin = false }) {
     apply_ticket_type: true,
     create_subtasks: true,
   });
-  const [selectedReviewCriteria, setSelectedReviewCriteria] = useState([]);
 
   // Separate workflows prevent competing edits from sharing a single save state.
   const [editingTicket, setEditingTicket] = useState(false);
@@ -395,13 +393,14 @@ function App({ initialLogin = false }) {
 
   useEffect(() => {
     function clearExpiredSession() {
+      resetReviews();
       setCurrentUser(null);
       setShowLogin(false);
       setLoading(true);
     }
     window.addEventListener("atlas:unauthorized", clearExpiredSession);
     return () => window.removeEventListener("atlas:unauthorized", clearExpiredSession);
-  }, []);
+  }, [resetReviews]);
 
   useEffect(() => {
     getCurrentSession()
@@ -598,6 +597,7 @@ function App({ initialLogin = false }) {
       setRecoveryNotice(null);
       workspaceRefreshRequest.current += 1;
       setSavedRefreshPending(false);
+      resetReviews();
       setCurrentUser(null);
       setShowLogin(false);
       setTickets([]);
@@ -1579,8 +1579,6 @@ function App({ initialLogin = false }) {
     };
 
     setNewTicketRecovered(false);
-    setAIReview(null);
-    setAIReviewError(null);
     setNewTicketForm(draft);
     setNewTicketError(null);
     setDraftReview(null);
@@ -1930,7 +1928,7 @@ function App({ initialLogin = false }) {
         setCreatingTicket(false);
         await openTicket(created);
         setAIReviewError(
-          `The ticket was created, but some selected details could not be created: ${err.message}`
+          `The ticket was created, but some selected details could not be created: ${err.message}`, created.id
         );
         return;
       }
@@ -1942,6 +1940,7 @@ function App({ initialLogin = false }) {
   }
 
   async function reviewNewTicketDraft() {
+    if (draftReviewAbortController.current) return;
     if (
       !newTicketForm.title.trim() &&
       !newTicketForm.description.trim()
@@ -2206,44 +2205,6 @@ function App({ initialLogin = false }) {
   }
 
   // Existing-ticket AI review remains a proposal until explicit acceptance.
-  async function runAIReview() {
-    if (!selectedTicket || aiReviewRequestRunning.current) {
-      return;
-    }
-
-    const controller = new AbortController();
-    aiReviewAbortController.current = controller;
-    aiReviewRequestRunning.current = true;
-    setAIReviewLoading(true);
-    setAIReviewError(null);
-    setAIReview(null);
-
-    try {
-      const review = await createAIReview(
-        selectedTicket.id,
-        { signal: controller.signal },
-      );
-      setAIReview(review);
-      setSelectedReviewCriteria(
-        review.acceptance_criteria.map(() => true)
-      );
-    } catch (err) {
-      if (aiReviewAbortController.current === controller) {
-        setAIReviewError(err.message);
-      }
-    } finally {
-      if (aiReviewAbortController.current === controller) {
-        aiReviewAbortController.current = null;
-        aiReviewRequestRunning.current = false;
-        setAIReviewLoading(false);
-      }
-    }
-  }
-
-  function cancelAIReview() {
-    aiReviewAbortController.current?.abort();
-  }
-
   function toggleReviewOption(name) {
     setReviewOptions((current) => ({
       ...current,
@@ -2251,18 +2212,10 @@ function App({ initialLogin = false }) {
     }));
   }
 
-  function toggleReviewCriterion(index) {
-    setSelectedReviewCriteria((current) =>
-      current.map((selected, itemIndex) =>
-        itemIndex === index ? !selected : selected
-      )
-    );
-  }
-
   async function applyAIReview(childOptions = {}) {
     if (
       !selectedTicket ||
-      !aiReview ||
+      !aiReview || aiReviewLoading ||
       applyReviewRequestRunning.current
     ) {
       return;
@@ -2285,7 +2238,7 @@ function App({ initialLogin = false }) {
         }
       );
 
-      setAIReview(null);
+      discardReview();
       await refreshAfterSavedReview();
     } catch (err) {
       setAIReviewError(err.message);
@@ -2301,9 +2254,6 @@ function App({ initialLogin = false }) {
     drawerRequestVersion.current = requestId;
     setProgressReviewPrompt(null); setProgressReview(null);
     setSelectedProgressSuggestions([]); setProgressReviewError(null);
-    setAIReview(null);
-    setSelectedReviewCriteria([]);
-    setAIReviewError(null);
     setEditingTicket(false);
     setEditTicketError(null);
     setChangingStatus(false);
@@ -2490,11 +2440,6 @@ function App({ initialLogin = false }) {
   const closeTicket = useCallback(() => {
     document.activeElement?.blur?.();
     drawerRequestVersion.current += 1;
-    const controller = aiReviewAbortController.current;
-    aiReviewAbortController.current = null;
-    controller?.abort();
-    aiReviewRequestRunning.current = false;
-    setAIReviewLoading(false);
     setProgressReviewPrompt(null); setProgressReview(null);
     setSelectedProgressSuggestions([]); setProgressReviewError(null);
     setSelectedTicket(null);
@@ -2510,9 +2455,6 @@ function App({ initialLogin = false }) {
     setAcceptanceCriteriaError(null);
     setDrawerRelatedState("idle");
     setNewCriterionText("");
-    setAIReview(null);
-    setSelectedReviewCriteria([]);
-    setAIReviewError(null);
     setEditingTicket(false);
     setEditingAcceptanceCriteria(false);
     setEditingSubtasks(false);
@@ -3096,7 +3038,8 @@ function App({ initialLogin = false }) {
             applying={applyingReview}
             onToggleOption={toggleReviewOption}
             onToggleCriterion={toggleReviewCriterion}
-            onDiscard={() => setAIReview(null)}
+            onDiscard={discardReview}
+            reviewing={aiReviewLoading}
             onApply={applyAIReview}
           />
 
@@ -3135,6 +3078,7 @@ function App({ initialLogin = false }) {
                 editingSubtaskKey === null
               }
               canReview={
+                !applyingReview &&
                 !selectedTicketArchived &&
                 !editingTicket &&
                 !progressSessionActive &&
@@ -3148,6 +3092,7 @@ function App({ initialLogin = false }) {
                 )
               }
               reviewing={aiReviewLoading}
+              reviewStartedAt={reviewStartedAt}
               hasReviewError={Boolean(aiReviewError)}
               onStartChangingStatus={startChangingStatus}
               onReview={() => requestAITransmission(runAIReview)}

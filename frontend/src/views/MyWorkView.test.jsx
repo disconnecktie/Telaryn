@@ -176,6 +176,9 @@ describe("MyWorkView", () => {
       { signal: expect.any(AbortSignal) },
     );
     expect(await screen.findByText("Add document intake as one bounded Ticket.")).toBeInTheDocument();
+    const intake = screen.getByText("Work Intake complete. Review your proposal.").closest("section");
+    expect(intake).toHaveClass("is-expanded", "has-proposal");
+    expect(intake.querySelector(".my-work-guided-intake-heading")).toHaveTextContent("Work Intake complete");
     expect(viewProps.onContinueGuidedIntake).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Collapse" }));
@@ -422,4 +425,21 @@ test("keeps Undo feedback inside Current Focus and hides it when not enabled", a
   expect(viewProps.onUndoFocus).toHaveBeenCalledTimes(1);
   rerender(<MyWorkView {...viewProps} />);
   expect(screen.queryByText("Current Focus changed.")).not.toBeInTheDocument();
+});
+
+test("recovers a running intake with elapsed time and retains progress when collapsed", async () => {
+  const viewProps = props({ current_focus: item(), suggestions: [], upcoming: [],
+    ready_later_count: 0, needs_attention: [], in_review: [], recently_completed: [] });
+  viewProps.onRecoverGuidedIntake.mockResolvedValue({
+    id: 90, source_text: "Plan onboarding", status: "running",
+    started_at: new Date(Date.now() - 65000).toISOString(),
+  });
+  const user = userEvent.setup();
+  render(<MyWorkView {...viewProps} />);
+  expect(await screen.findByRole("timer")).toHaveTextContent(/01:0[5-9]/);
+  await user.click(screen.getByRole("button", { name: "Collapse" }));
+  expect(screen.getByRole("timer")).toHaveTextContent(/01:0[5-9]/);
+  await user.click(screen.getByRole("button", { name: "View progress" }));
+  expect(screen.getByRole("button", { name: "Cancel Work Intake" })).toBeEnabled();
+  expect(viewProps.onStartGuidedIntake).not.toHaveBeenCalled();
 });
