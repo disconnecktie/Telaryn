@@ -33,8 +33,8 @@ MAX_TIE_POSITION = 2_147_483_647
 EVENT_TYPES = (
     "ticket_created", "ticket_field_changed", "drawer_session_committed",
     "acceptance_criterion_added", "acceptance_criterion_updated",
-    "acceptance_criterion_deleted", "acceptance_criteria_changed",
-    "subtask_added", "subtask_updated", "subtask_deleted", "subtasks_changed",
+    "acceptance_criterion_removed", "acceptance_criteria_changed",
+    "subtask_added", "subtask_updated", "subtask_removed", "subtasks_changed",
     "ai_review_applied",
 )
 FIELD_NAMES = ("title", "description", "status", "priority", "ticket_type",
