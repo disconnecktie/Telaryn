@@ -197,7 +197,15 @@ def test_maintenance_migration_roundtrip(tmp_path, monkeypatch):
     config = Config(str(Path(__file__).resolve().parents[1] / "alembic.ini"))
     url = "sqlite:///" + str(tmp_path / "migration.db")
     config.set_main_option("sqlalchemy.url", url)
-    assert ScriptDirectory.from_config(config).get_heads() == ["b55e137c9a26"]
+    script = ScriptDirectory.from_config(config)
+    # Maintenance must remain in the single migration lineage, but later
+    # additive migrations should not invalidate this historical round-trip.
+    heads = script.get_heads()
+    assert len(heads) == 1
+    maintenance_revision = "b55e137c9a26"
+    assert script.get_revision(maintenance_revision).down_revision == "a54e137c9a25"
+    assert maintenance_revision in {revision.revision for revision in
+                                   script.walk_revisions(base="base", head=heads[0])}
     command.upgrade(config, "a54e137c9a25")
     engine = create_engine(url)
     sessions = sessionmaker(bind=engine)
