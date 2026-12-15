@@ -29,7 +29,11 @@ ALLOWED_SCRIPTS = {
     "scripts/audit_python_licenses.py",
     "scripts/verify_gateway_upload.py",
 }
-ALLOWED_WORKFLOWS = {".github/workflows/ci.yml", ".github/workflows/private-history-secret-audit.yml"}
+ALLOWED_WORKFLOWS = {
+    ".github/workflows/ci.yml",
+    ".github/workflows/private-history-secret-audit.yml",
+    ".github/workflows/dependency-audit.yml",
+}
 SOURCE_PREFIXES = ("app/", "frontend/", "alembic/", "tests/")
 
 # TKT-137: explicitly reviewed synthetic local-only MCP experiment paths.
