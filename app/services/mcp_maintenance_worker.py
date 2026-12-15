@@ -127,7 +127,8 @@ def run_maintenance_tick():
             db.rollback()
             raise
     if result is not None:
-        log_diagnostic_event("mcp_maintenance_completed", outcome="success")
+        log_diagnostic_event("mcp_maintenance_completed", outcome="success",
+                             audit_events_expired=result.audit_events)
     return result
 
 
