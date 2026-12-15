@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from jsonschema import validate as validate_json_schema
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -11,10 +12,18 @@ from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401
 from app.api import mcp_transport as transport
+from app.api.mcp_read_tools import TOOLS, TelarynReadMCP
 from app.core.config import settings
 from app.core.time import utc_now
 from app.db.base import Base
 from app.models.mcp_grant import MCPGrant
+from app.models.project import Project
+from app.models.ticket import Ticket
+from app.models.acceptance_criterion import AcceptanceCriterion
+from app.models.subtask import Subtask
+from app.models.ticket_update_entry import TicketUpdateEntry
+from app.models.ticket_status_event import TicketStatusEvent
+from app.models.ticket_activity_event import TicketActivityEvent
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
@@ -99,7 +108,7 @@ def test_metadata_and_auth_challenge(fixture):
 
 
 @pytest.mark.parametrize("scope", ["projects", "tickets"])
-def test_initialize_and_empty_discovery(fixture, scope):
+def test_initialize_and_scoped_discovery(fixture, scope):
     client, _, projects, tickets, _ = fixture
     token = projects if scope == "projects" else tickets
     response = post(client, token)
@@ -114,7 +123,20 @@ def test_initialize_and_empty_discovery(fixture, scope):
         response = post(client, token, {"jsonrpc": "2.0", "id": 2, "method": method},
                         **{"MCP-Protocol-Version": "2025-11-25"})
         assert response.status_code == 200, response.text
-        assert response.json()["result"][field] == []
+        if field == "tools":
+            expected_scope = PROJECT_READ if scope == "projects" else TICKET_READ
+            definitions = response.json()["result"]["tools"]
+            assert {item["name"] for item in definitions} == {
+                tool.name for tool in TOOLS if tool.scope == expected_scope}
+            for item in definitions:
+                assert item["inputSchema"]["additionalProperties"] is False
+                assert item["outputSchema"]["type"] == "object"
+                assert item["annotations"]["readOnlyHint"] is True
+                assert item["annotations"]["destructiveHint"] is False
+                assert item["_meta"]["securitySchemes"] == [
+                    {"type": "oauth2", "scopes": [expected_scope]}]
+        else:
+            assert response.json()["result"][field] == []
     assert post(client, token, {"jsonrpc": "2.0", "id": 3, "method": "ping"}).status_code == 200
     assert client.get("/mcp", headers=headers(token)).status_code == 405
     assert client.delete("/mcp", headers=headers(token)).status_code == 405
@@ -244,3 +266,203 @@ def test_application_wiring_and_response_protection(fixture, monkeypatch):
         assert post(client, projects).status_code == 404
         assert client.get(META).status_code == 404
         assert client.get("/health").status_code == 200
+
+
+VISIBLE_PROJECT = "PRJ-AAAA-AAAA-AAAA"
+PRIVATE_PROJECT = "PRJ-BBBB-BBBB-BBBB"
+FOREIGN_PROJECT = "PRJ-CCCC-CCCC-CCCC"
+ARCHIVED_PROJECT = "PRJ-DDDD-DDDD-DDDD"
+VISIBLE_TICKET = "TKT-AAAA-AAAA-AAAA"
+PRIVATE_TICKET = "TKT-BBBB-BBBB-BBBB"
+FOREIGN_TICKET = "TKT-CCCC-CCCC-CCCC"
+ARCHIVED_TICKET = "TKT-DDDD-DDDD-DDDD"
+
+
+@pytest.fixture
+def work(fixture):
+    client, engine, projects, tickets, _ = fixture
+    with Session(engine) as db:
+        user = db.scalar(select(User))
+        workspace = db.scalar(select(Workspace))
+        foreign = Workspace(name="Foreign workspace", created_by_user_id=user.id)
+        db.add(foreign)
+        db.flush()
+        db.add(WorkspaceMembership(user_id=user.id, workspace_id=foreign.id, role="owner"))
+        parents = [
+            Project(workspace_id=workspace.id, public_id=VISIBLE_PROJECT, name="Visible project",
+                    description="Project context"),
+            Project(workspace_id=workspace.id, public_id=PRIVATE_PROJECT, name=MARKER,
+                    ai_context_enabled=False),
+            Project(workspace_id=foreign.id, public_id=FOREIGN_PROJECT, name=MARKER),
+            Project(workspace_id=workspace.id, public_id=ARCHIVED_PROJECT, name="Archived project",
+                    archived_at=utc_now()),
+        ]
+        db.add_all(parents)
+        db.flush()
+        for parent, reference in zip(parents, (VISIBLE_TICKET, PRIVATE_TICKET, FOREIGN_TICKET, ARCHIVED_TICKET)):
+            ticket = Ticket(workspace_id=parent.workspace_id, project_id=parent.id, public_id=reference,
+                            title="Visible ticket" if reference == VISIBLE_TICKET else MARKER)
+            db.add(ticket)
+            db.flush()
+            db.add_all([
+                AcceptanceCriterion(ticket_id=ticket.id, reference_number=1, text="Criterion"),
+                Subtask(ticket_id=ticket.id, reference_number=1, title="Subtask"),
+                TicketUpdateEntry(ticket_id=ticket.id, content="x"*2500),
+                TicketStatusEvent(ticket_id=ticket.id, from_status="ready", to_status="done", note=MARKER),
+                TicketActivityEvent(ticket_id=ticket.id, event_type="ticket_created",
+                                    actor_id=MARKER, new_value={"private": MARKER}),
+            ])
+        _, both = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                  scopes=frozenset({PROJECT_READ, TICKET_READ}), binding=BINDING)
+        db.commit()
+    return client, engine, projects, tickets, both
+
+
+def call(client, token, name, arguments=None):
+    response = post(client, token, {"jsonrpc": "2.0", "id": 4, "method": "tools/call",
+                                    "params": {"name": name, "arguments": arguments if arguments is not None else {}}})
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
+
+
+def success(client, token, name, arguments=None):
+    import json
+    result = call(client, token, name, arguments)
+    assert not result["isError"], result
+    assert json.loads(result["content"][0]["text"]) == result["structuredContent"]
+    assert MARKER not in result["content"][0]["text"]
+    return result["structuredContent"]
+
+
+@pytest.mark.parametrize("name,args,field,expected", [
+    ("list_projects", {}, "projects", [{"public_reference": VISIBLE_PROJECT, "name": "Visible project",
+                                       "target_date": None, "archived": False}]),
+    ("get_project", {"public_reference": VISIBLE_PROJECT}, "description", "Project context"),
+    ("list_tickets", {"project_reference": VISIBLE_PROJECT}, "next_cursor", None),
+    ("get_ticket", {"public_reference": VISIBLE_TICKET}, "title", "Visible ticket"),
+    ("list_acceptance_criteria", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
+    ("get_acceptance_criterion", {"ticket_reference": VISIBLE_TICKET,
+                                  "public_reference": VISIBLE_TICKET + "-AC-001"}, "text", "Criterion"),
+    ("list_subtasks", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
+    ("get_subtask", {"ticket_reference": VISIBLE_TICKET,
+                    "public_reference": VISIBLE_TICKET + "-ST-001"}, "title", "Subtask"),
+    ("list_ticket_updates", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
+    ("list_ticket_status_history", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
+    ("list_ticket_activity_history", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
+])
+def test_every_read_adapter(work, name, args, field, expected):
+    client, _, _, _, both = work
+    payload = success(client, both, "telaryn_" + name, args)
+    assert payload[field] == expected
+    definition = next(tool.definition() for tool in TOOLS if tool.name == "telaryn_" + name)
+    validate_json_schema(payload, definition.outputSchema)
+    if name == "list_tickets":
+        assert [row["public_reference"] for row in payload["tickets"]] == [VISIBLE_TICKET]
+    if name == "list_acceptance_criteria":
+        assert [row["text"] for row in payload["acceptance_criteria"]] == ["Criterion"]
+    if name == "list_subtasks":
+        assert [row["title"] for row in payload["subtasks"]] == ["Subtask"]
+    if name == "list_ticket_updates":
+        assert payload["items"][0]["content"] == "x"*2000
+        assert payload["items"][0]["truncated_fields"] == ["content"]
+    if name == "list_ticket_status_history":
+        assert payload["items"][0]["to_status"] == "done"
+    if name == "list_ticket_activity_history":
+        assert payload["items"][0]["event_type"] == "ticket_created"
+
+
+def test_both_scopes_and_cache_isolation(work):
+    client, _, projects, tickets, both = work
+    message = {"jsonrpc": "2.0", "id": 2, "method": "tools/list"}
+    for token, count in ((both, 11), (projects, 2), (tickets, 9), (both, 11)):
+        response = post(client, token, message)
+        assert response.status_code == 200
+        assert len(response.json()["result"]["tools"]) == count
+    assert call(client, projects, "telaryn_list_tickets")["isError"]
+    assert call(client, tickets, "telaryn_list_projects")["isError"]
+    assert not call(client, both, "telaryn_list_tickets")["isError"]
+
+
+@pytest.mark.parametrize("arguments", [
+    {"limit": True}, {"limit": "1"}, {"limit": 1.5}, {"limit": 51}, {"include_archived": 1},
+    {"workspace_id": 1}, {"user_id": 1}, {"token": MARKER}, {"cursor": MARKER},
+    {"status": "DONE"}, {"project_reference": "PRJ-001"},
+])
+def test_invalid_arguments_fail_closed(work, arguments):
+    client, _, _, tickets, _ = work
+    response = call(client, tickets, "telaryn_list_tickets", arguments)
+    assert response["isError"] and "structuredContent" not in response
+    assert response["content"][0]["text"] == "Invalid tool arguments."
+
+
+@pytest.mark.parametrize("name,arguments", [
+    ("get_project", {"public_reference": PRIVATE_PROJECT}),
+    ("get_project", {"public_reference": FOREIGN_PROJECT}),
+    ("get_ticket", {"public_reference": PRIVATE_TICKET}),
+    ("get_ticket", {"public_reference": FOREIGN_TICKET}),
+    ("get_ticket", {"public_reference": ARCHIVED_TICKET}),
+    ("list_acceptance_criteria", {"ticket_reference": PRIVATE_TICKET}),
+    ("get_subtask", {"ticket_reference": FOREIGN_TICKET, "public_reference": FOREIGN_TICKET + "-ST-001"}),
+    ("list_ticket_updates", {"ticket_reference": PRIVATE_TICKET}),
+    ("list_ticket_status_history", {"ticket_reference": FOREIGN_TICKET}),
+    ("list_ticket_activity_history", {"ticket_reference": PRIVATE_TICKET}),
+])
+def test_hidden_resources_uniformly_denied(work, name, arguments):
+    client, _, _, _, both = work
+    result = call(client, both, "telaryn_" + name, arguments)
+    assert result["isError"]
+    assert result["content"][0]["text"] == "Resource not found."
+
+
+def test_archive_opt_in_and_pagination(work):
+    client, _, projects, tickets, _ = work
+    first = success(client, projects, "telaryn_list_projects", {"limit": 1, "include_archived": True})
+    assert len(first["projects"]) == 1 and first["next_cursor"]
+    second = success(client, projects, "telaryn_list_projects",
+                     {"limit": 1, "include_archived": True, "cursor": first["next_cursor"]})
+    assert [row["public_reference"] for row in first["projects"] + second["projects"]] == [
+        VISIBLE_PROJECT, ARCHIVED_PROJECT]
+    assert second["next_cursor"] is None
+    archived = call(client, tickets, "telaryn_get_ticket",
+                    {"public_reference": ARCHIVED_TICKET, "include_archived": True})
+    assert not archived["isError"] and archived["structuredContent"]["project_archived"]
+
+
+def test_service_rechecks_after_transport_authentication(work, monkeypatch):
+    client, engine, _, tickets, _ = work
+    original = TelarynReadMCP._invoke
+
+    def revoke_before_call(self, tool, token, arguments):
+        with Session(engine) as db:
+            revoke_mcp_grant(db, token=token, binding=BINDING)
+            db.commit()
+        return original(self, tool, token, arguments)
+
+    monkeypatch.setattr(TelarynReadMCP, "_invoke", revoke_before_call)
+    response = call(client, tickets, "telaryn_get_ticket", {"public_reference": VISIBLE_TICKET})
+    assert response["isError"]
+    assert response["content"][0]["text"] == "Tool unavailable or insufficient permission."
+
+
+def test_unexpected_exception_is_sanitized(work, monkeypatch, caplog):
+    client, _, _, tickets, _ = work
+
+    def fail(*_args, **_kwargs):
+        raise RuntimeError(MARKER)
+
+    monkeypatch.setattr(TelarynReadMCP, "_invoke", fail)
+    response = call(client, tickets, "telaryn_list_tickets")
+    assert response["isError"] and response["content"][0]["text"] == "Tool execution failed."
+    assert MARKER not in caplog.text
+
+
+def test_unsupported_tool_call_envelope(work):
+    client, _, _, tickets, _ = work
+    for params in (
+        {"name": MARKER}, {"name": "telaryn_create_ticket", "arguments": {}},
+        {"name": "telaryn_list_tickets", "arguments": []},
+        {"name": "telaryn_list_tickets", "task": {"ttl": 10}},
+        {"name": "telaryn_list_tickets", "workspace": 1},
+    ):
+        response = post(client, tickets, {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": params})
+        assert response.status_code == 400 and MARKER not in response.text
