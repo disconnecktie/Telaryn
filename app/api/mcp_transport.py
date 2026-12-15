@@ -15,8 +15,10 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
+from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
@@ -206,8 +208,13 @@ class MCPResourceEndpoint:
         # Never accept a client-selected protocol session identifier.
         if request.headers.getlist("mcp-session-id"):
             return await _failure(400, "Transport is stateless.")(scope, receive, send)
-        if request.method not in {"POST", "GET", "DELETE"}:
-            return await Response(status_code=405, headers={**_headers(), "Allow": "POST, GET, DELETE"})(scope, receive, send)
+        # A standalone GET stream or termination is intentionally unsupported.
+        # Do not allow the SDK to open a long-lived stream in stateless mode.
+        if request.method != "POST":
+            return await Response(status_code=405, headers={**_headers(), "Allow": "POST"})(scope, receive, send)
+        versions = request.headers.getlist("mcp-protocol-version")
+        if versions and (len(versions) != 1 or versions[0] not in SUPPORTED_PROTOCOL_VERSIONS):
+            return await _failure(400, "Unsupported protocol version.")(scope, receive, send)
 
         try:
             runtime.limiter.acquire_nowait()
@@ -242,7 +249,14 @@ class MCPResourceEndpoint:
 
             # Copy the ASGI scope because the SDK's Starlette app owns its
             # inner routing/authentication state. It verifies the grant anew.
-            await runtime.sdk_app(dict(scope), sdk_receive, send)
+            async def protected_send(message):
+                if message["type"] == "http.response.start":
+                    response_headers = MutableHeaders(scope=message)
+                    for name, value in _headers().items():
+                        response_headers[name] = value
+                await send(message)
+
+            await runtime.sdk_app(dict(scope), sdk_receive, protected_send)
         finally:
             runtime.limiter.release()
 
