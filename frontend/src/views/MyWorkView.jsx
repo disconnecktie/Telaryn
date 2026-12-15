@@ -172,7 +172,7 @@ function SuggestionCard({ item, onFocus, onOpenTicket, onSetAvailability }) {
 }
 
 function WorkIntakeProposal({
-  proposal, sourceText, answers, refinementCount, refining,
+  proposal, sourceText, answers, refinementCount, refining, reviewStartedAt,
   onAnswerChange, onRefine, onCancelRefinement, onEditRequest, onDiscard, onContinue,
 }) {
   const targetTicket = proposal.matched_tickets?.find(
@@ -298,6 +298,7 @@ function WorkIntakeProposal({
                 <button
                   type="button"
                   className="secondary-button"
+                  disabled={refining}
                   onClick={() => onContinue(sourceText, proposal, index)}
                 >
                   Review This Ticket
@@ -359,6 +360,7 @@ function WorkIntakeProposal({
           </div>
           {refining ? (
             <AtlasReviewProgress
+              startedAt={reviewStartedAt}
               onCancel={onCancelRefinement}
               label="Telaryn is refining this proposal with your answers"
               cancelLabel="Cancel Refinement"
@@ -425,6 +427,8 @@ function GuidedWorkIntake({
   const [disclosureOpen, setDisclosureOpen] = useState(false);
   const [clarificationAnswers, setClarificationAnswers] = useState([]);
   const intakeAbortController = useRef(null);
+  const [submittedAt, setSubmittedAt] = useState(null);
+  const [pollDelayed, setPollDelayed] = useState(false);
 
   const updateFromAttempt = useCallback((nextAttempt) => {
     if (!nextAttempt) return;
@@ -443,7 +447,7 @@ function GuidedWorkIntake({
       setError(null);
       return;
     }
-    setProposal(nextAttempt.result || null);
+    if (nextAttempt.result) setProposal(nextAttempt.result);
     setSubmitting(false);
     setError(
       WORK_INTAKE_FAILURE_MESSAGES[nextAttempt.safe_error_category]
@@ -471,21 +475,33 @@ function GuidedWorkIntake({
   const attemptIsActive = (
     attempt?.status === "pending" || attempt?.status === "running"
   );
+  const reviewStartedAt = attemptIsActive
+    ? attempt.started_at ?? (attempt.refinement_count ? submittedAt : attempt.created_at) ?? submittedAt
+    : submittedAt;
   useEffect(() => {
     if (!attemptIsActive || !onGet) return undefined;
     let active = true;
+    let timer;
     const refresh = async () => {
       try {
         const refreshed = await onGet(attempt.id);
-        if (active) updateFromAttempt(refreshed);
+        if (!active) return;
+        if (refreshed) {
+          setPollDelayed(false);
+          updateFromAttempt(refreshed);
+          if (!["pending", "running"].includes(refreshed.status)) return;
+        } else {
+          setPollDelayed(true);
+        }
       } catch {
-        // Preserve the visible operation and try again on the next poll.
+        if (active) setPollDelayed(true);
       }
+      if (active) timer = window.setTimeout(refresh, 2000);
     };
-    const interval = window.setInterval(refresh, 2000);
+    timer = window.setTimeout(refresh, 2000);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
     };
   }, [attempt?.id, attemptIsActive, onGet, updateFromAttempt]);
 
@@ -506,6 +522,9 @@ function GuidedWorkIntake({
   }
 
   async function runIntake() {
+    if (submitting || intakeAbortController.current) return;
+    setSubmittedAt(Date.now());
+    setPollDelayed(false);
     const value = sourceText.trim();
     const controller = new AbortController();
     intakeAbortController.current = controller;
@@ -569,7 +588,9 @@ function GuidedWorkIntake({
   }
 
   async function refineProposal() {
-    if (!attempt || !onRefine) return;
+    if (!attempt || !onRefine || submitting) return;
+    setSubmittedAt(Date.now());
+    setPollDelayed(false);
     setSubmitting(true);
     setError(null);
     try {
@@ -613,12 +634,15 @@ function GuidedWorkIntake({
         <div>
           <div className="work-intake-collapsed-heading">
             <p className="eyebrow">CAPTURE WORK</p>
-            {hasPendingProposal && (
+            {submitting && <AtlasReviewProgress compact startedAt={reviewStartedAt}
+              label={pollDelayed ? "Reconnecting…" : attempt?.status === "pending" ? "Work Intake queued" : "Work Intake in progress…"} />}
+            {!submitting && hasPendingProposal && (
               <span className="work-intake-pending-status" role="status">
                 {proposalNeedsInput ? "Needs your input" : "Proposal ready"}
               </span>
             )}
           </div>
+          {error && <p role="alert">{error}</p>}
           <h2>{hasPendingProposal ? proposal.summary : "Something new landed?"}</h2>
           <p>
             {hasPendingProposal
@@ -627,7 +651,7 @@ function GuidedWorkIntake({
           </p>
         </div>
         <button type="button" className="secondary-button" onClick={() => setExpanded(true)}>
-          {hasPendingProposal
+          {submitting ? "View progress" : hasPendingProposal
             ? proposalNeedsInput ? "Answer Questions" : "Review Proposal"
             : "Capture New Work"}
         </button>
@@ -649,9 +673,12 @@ function GuidedWorkIntake({
           Collapse
         </button>
       </div>
+      {submitting && pollDelayed && <p role="status">Unable to check progress. Reconnecting…</p>}
       {proposal ? (
         <>
+          <p aria-live="polite">{submitting || error ? "Showing the previous proposal." : "Work Intake complete. Review your proposal."}</p>
           <WorkIntakeProposal
+            reviewStartedAt={reviewStartedAt}
             proposal={proposal}
             sourceText={sourceText.trim()}
             answers={clarificationAnswers}
@@ -693,9 +720,10 @@ function GuidedWorkIntake({
             <span>Nothing is created until you approve a proposal.</span>
             {submitting ? (
               <AtlasReviewProgress
+                startedAt={reviewStartedAt}
                 onCancel={cancelIntake}
                 label={
-                  attempt?.status === "pending"
+                  !attemptIsActive ? "Submitting Work Intake…" : attempt?.status === "pending"
                     ? "Telaryn is preparing to compare this with your work"
                     : "Telaryn is comparing this with your work"
                 }

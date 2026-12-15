@@ -1,5 +1,6 @@
 // Owns Project Review generation, decisions, focus action, final preview, and apply confirmation.
 import { useEffect, useMemo, useRef, useState } from "react";
+import AtlasReviewProgress from "../tickets/AtlasReviewProgress";
 import AITransmissionDisclosure from "../AITransmissionDisclosure";
 import {
   hasRecentAITransmissionAcknowledgment,
@@ -283,27 +284,48 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     };
   }, [project.id]);
 
-  const hasActiveReview = attempts.some((attempt) => (
+  const activeAttempt = attempts.find((attempt) =>
     attempt.status === "pending" || attempt.status === "running"
-  ));
+  );
+  const hasActiveReview = Boolean(activeAttempt);
+  const activeId = activeAttempt?.id;
+  const [pollDelayed, setPollDelayed] = useState(false);
 
   useEffect(() => {
-    if (!hasActiveReview) return undefined;
+    if (activeId == null) return undefined;
     let active = true;
+    let timer;
     const refresh = async () => {
       try {
         const refreshed = await getProjectReviews(project.id);
-        if (active) setAttempts(refreshed);
+        if (!active) return;
+        const attempt = refreshed.find((item) => item.id === activeId);
+        if (attempt) {
+          setPollDelayed(false);
+          setAttempts(refreshed);
+          if (attempt.status === "completed") {
+            setSelectedReviewId(activeId);
+            setNotice("Project review complete. Updated results are available.");
+            return;
+          }
+          if (attempt.status !== "pending" && attempt.status !== "running") {
+            setNotice(null);
+            return;
+          }
+        } else {
+          setPollDelayed(true);
+        }
       } catch {
-        // Keep the existing status visible until the next polling attempt.
+        if (active) setPollDelayed(true);
       }
+      if (active) timer = window.setTimeout(refresh, 2000);
     };
-    const interval = window.setInterval(refresh, 2000);
+    timer = window.setTimeout(refresh, 2000);
     return () => {
       active = false;
-      window.clearInterval(interval);
+      window.clearTimeout(timer);
     };
-  }, [hasActiveReview, project.id]);
+  }, [activeId, project.id]);
 
   const completedReviews = useMemo(
     () => attempts.filter((attempt) => attempt.status === "completed" && attempt.result),
@@ -326,12 +348,13 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     isPlanningCurrent || (applicabilityVersion &&
       applicabilityVersion === selectedReview.applicability_version)
   ));
+  const decisionReviewId = selectedReview?.id;
   useEffect(() => {
     let active = true;
-    if (!selectedReview) {
+    if (decisionReviewId == null) {
       return () => { active = false; };
     }
-    getProjectReviewDecisions(project.id, selectedReview.id)
+    getProjectReviewDecisions(project.id, decisionReviewId)
       .then((items) => {
         if (active) {
           setDecisions(Object.fromEntries(items.map((item) => [item.proposal_index, item])));
@@ -341,7 +364,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
         if (active) setError(decisionError.message);
       });
     return () => { active = false; };
-  }, [project.id, selectedReview]);
+  }, [project.id, decisionReviewId]);
 
   const ticketById = useMemo(
     () => new Map(tickets.map((ticket) => [ticket.id, ticket])),
@@ -374,7 +397,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
 
     setStartingReview(true);
     setError(null);
-    setNotice("Review starts in 2 seconds. Undo now if this was accidental.");
+    setNotice(null);
     startTimer.current = window.setTimeout(() => runReview(forceFresh), 2000);
   }
 
@@ -387,6 +410,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
 
   async function runReview(forceFresh = false) {
     setStartingReview(false);
+    setPollDelayed(false);
     setGenerating(true);
     setError(null);
     setNotice(null);
@@ -406,8 +430,8 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
           `Nothing in this project has changed since the review from ${formatLocalDateTime(review.completed_at)}. Telaryn reused that current review instead of making another AI request.`,
         );
       } else if (review.status === "pending" || review.status === "running") {
-        setNotice("Telaryn queued a full review of the current snapshot. You can leave this page while it runs.");
-      } else {
+        setNotice(null);
+      } else if (review.status === "completed") {
         setNotice("Telaryn completed a new review of the current project snapshot.");
       }
     } catch (reviewError) {
@@ -587,6 +611,33 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     );
   }
 
+  const activeLabel = activeAttempt?.status === "pending" ? "Review Queued" : "Review in progress…";
+  const reviewFeedback = startingReview ? (
+    <div className="project-review-running" role="status">
+      <span>Telaryn has not sent anything yet. Review starts in 2 seconds.</span>
+      <button type="button" onClick={undoReviewStart}>Undo</button>
+    </div>
+  ) : generating || hasActiveReview ? (
+    <div className="project-review-feedback">
+      <AtlasReviewProgress compact
+        startedAt={activeAttempt?.started_at ?? activeAttempt?.created_at}
+        label={pollDelayed ? "Status unavailable. Reconnecting…"
+          : generating ? "Submitting project review…"
+          : activeAttempt.status === "pending" ? "Telaryn queued a full review of the current snapshot."
+          : "Telaryn is reviewing the full project snapshot."}
+      />
+      <p>{hasActiveReview && "You can leave this page. "}
+        {selectedReview && "Showing previous results until the new review completes."}</p>
+    </div>
+  ) : latestAttempt && latestAttempt.status !== "completed" ? (
+    <p className="project-review-attempt-note" role="alert">
+      {FAILURE_MESSAGES[latestAttempt.safe_error_category] || "The latest attempt did not complete."}{" "}
+      Your project was not changed. {selectedReview
+        ? "Showing previous results. Select Review Again to retry."
+        : "Select Review Project with Telaryn to retry."}
+    </p>
+  ) : null;
+
   if (!selectedReview) {
     return (
       <section className="project-review-shell">
@@ -606,32 +657,12 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
             disabled={generating || startingReview || hasActiveReview}
             onClick={generateReview}
           >
-            {startingReview ? "Starting…" : hasActiveReview ? "Review Queued" : generating ? "Queueing Review…" : "Review Project with Telaryn"}
+            {startingReview ? "Starting…" : hasActiveReview ? activeLabel : generating ? "Queueing Review…" : "Review Project with Telaryn"}
           </button>
         </div>
         <PrivateTicketExclusions tickets={excludedPrivateTickets} />
-        {startingReview && (
-          <div className="project-review-running" role="status">
-            <span>Telaryn has not sent anything yet.</span>
-            <button type="button" onClick={undoReviewStart}>Undo</button>
-          </div>
-        )}
-        {hasActiveReview && (
-          <div className="project-review-running" role="status">
-            <span>
-              {latestAttempt?.status === "pending"
-                ? "Telaryn queued this full project review."
-                : "Telaryn is reviewing the full project snapshot."} You can leave this page.
-            </span>
-          </div>
-        )}
-        {latestAttempt && latestAttempt.status !== "completed" && !hasActiveReview && !generating && (
-          <p className="project-review-attempt-note">
-            {FAILURE_MESSAGES[latestAttempt.safe_error_category] ||
-              "The latest attempt did not complete."}{" "}
-            Your project was not changed.
-          </p>
-        )}
+        {reviewFeedback}
+        {notice && !startingReview && <p className="project-review-notice" role="status">{notice}</p>}
         {error && <p className="project-review-error" role="alert">{error}</p>}
         <AITransmissionDisclosure
           open={disclosureOpen}
@@ -642,6 +673,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
     );
   }
 
+  const showingPrevious = generating || hasActiveReview || latestAttempt?.id !== selectedReview.id;
   const result = selectedReview.result;
   const focusTicket = result.recommended_focus
     ? ticketById.get(result.recommended_focus.ticket_id)
@@ -654,8 +686,8 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
           <p className="eyebrow">TELARYN PROJECT REVIEW</p>
           <div className="project-review-title-row">
             <h2>{expanded ? "Project Review" : "Telaryn Project Review"}</h2>
-            <span className={isCurrent ? "current" : "stale"}>
-              {isPlanningCurrent ? "Current snapshot" : isCurrent ? "Planning state changed · proposals current" : "Project changed"}
+            <span className={showingPrevious ? "previous-result" : isCurrent ? "current" : "stale"}>
+              {showingPrevious ? "Previous results" : isPlanningCurrent ? "Current snapshot" : isCurrent ? "Planning state changed · proposals current" : "Project changed"}
             </span>
           </div>
           {!expanded && (
@@ -682,26 +714,12 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
             disabled={generating || startingReview || hasActiveReview}
             onClick={generateReview}
           >
-            {startingReview ? "Starting…" : hasActiveReview ? "Review Queued" : generating ? "Queueing…" : "Review Again"}
+            {startingReview ? "Starting…" : hasActiveReview ? activeLabel : generating ? "Queueing…" : "Review Again"}
           </button>
         </div>
       </div>
 
-      {startingReview && (
-        <div className="project-review-running" role="status">
-          <span>Telaryn has not sent anything yet.</span>
-          <button type="button" onClick={undoReviewStart}>Undo</button>
-        </div>
-      )}
-      {hasActiveReview && (
-        <div className="project-review-running" role="status">
-          <span>
-            {latestAttempt?.status === "pending"
-              ? "Telaryn queued this full project review."
-              : "Telaryn is reviewing the full project snapshot."} You can leave this page.
-          </span>
-        </div>
-      )}
+      {reviewFeedback}
       {notice && <p className="project-review-notice" role="status">{notice}</p>}
       {pendingRefresh !== null && <button type="button" disabled={applying} onClick={async () => {
         setApplying(true);
@@ -979,7 +997,7 @@ function ProjectReviewPanel({ project, tickets, onOpenTicket, onAuthoritativeCha
                 {attempts.map((attempt) => (
                   <li key={attempt.id}>
                     <div>
-                      <strong>{attempt.status === "completed" ? "Completed" : "Did not complete"}</strong>
+                      <strong>{attempt.status === "completed" ? "Completed" : attempt.status === "pending" ? "Queued" : attempt.status === "running" ? "Running" : "Did not complete"}</strong>
                       <span>{formatLocalDateTime(attempt.completed_at || attempt.created_at)}</span>
                     </div>
                     {attempt.status === "completed" && attempt.result && (

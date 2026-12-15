@@ -10,6 +10,7 @@ function TicketAIReviewSection({
   options,
   selectedCriteria,
   applying,
+  reviewing,
   onToggleOption,
   onToggleCriterion,
   onDiscard,
@@ -39,10 +40,11 @@ function TicketAIReviewSection({
 
   return (
     <>
-      {error && <div className="ai-review-error">{error}</div>}
+      {error && <div className="ai-review-error" role="alert">{error}</div>}
 
       {review && (
         <section className="ai-review-panel">
+          <p role="status">{reviewing || error ? "Showing the previous ticket review." : "Ticket review complete."}</p>
           <div className="ai-review-heading">
             <div>
               <p className="eyebrow">TELARYN AI REVIEW</p>
@@ -200,7 +202,7 @@ function TicketAIReviewSection({
             <button className="secondary-button" onClick={onDiscard}>
               Discard
             </button>
-            <button className="ai-button" onClick={applySelected} disabled={applying || invalid}>
+            <button className="ai-button" onClick={applySelected} disabled={applying || reviewing || invalid}>
               {applying ? "Applying..." : "Apply Suggestions"}
             </button>
           </div>
@@ -211,4 +213,3 @@ function TicketAIReviewSection({
 }
 
 export default TicketAIReviewSection;
-
