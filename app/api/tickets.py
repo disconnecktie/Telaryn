@@ -40,6 +40,7 @@ from app.services.workspaces import (
     require_active_ticket,
     require_assignable_project,
     require_workspace_ticket,
+    workspace_ticket_statement,
 )
 from app.services.auth import AuthContext, require_auth_context
 
@@ -146,9 +147,8 @@ def list_tickets(
 ):
     workspace = request_workspace(db, auth)
     statement = (
-        select(Ticket)
+        workspace_ticket_statement(workspace.id)
         .outerjoin(Project, Ticket.project_id == Project.id)
-        .where(Ticket.workspace_id == workspace.id)
     )
     if not include_archived:
         statement = statement.where(
@@ -168,10 +168,7 @@ def get_ticket_by_public_id(
 ):
     workspace = request_workspace(db, auth)
     ticket = db.scalar(
-        select(Ticket).where(
-            Ticket.public_id == public_id,
-            Ticket.workspace_id == workspace.id,
-        )
+        workspace_ticket_statement(workspace.id).where(Ticket.public_id == public_id)
     )
     if ticket is None:
         raise HTTPException(status_code=404, detail="Ticket not found")
