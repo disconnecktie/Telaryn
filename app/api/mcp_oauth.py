@@ -49,8 +49,8 @@ def _origin(url):
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def _registration(request: Request):
-    """Fail closed unless explicitly configured for an HTTPS development host."""
+def configured_registration():
+    """Resolve only trusted, explicitly enabled development configuration."""
     if not settings.mcp_oauth_dev_enabled or settings.environment != "development":
         raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
     try:
@@ -70,11 +70,19 @@ def _registration(request: Request):
             raise ValueError("Invalid development host.")
         if (issuer != origin or origin not in allowed or not settings.session_cookie_secure
                 or '?' in registration.redirect_uri or _origin(registration.redirect_uri) == origin
-                or str(request.url.scheme) != "https"
-                or request.headers.getlist("host") != [urlsplit(issuer).netloc]):
+                or urlsplit(issuer).scheme != "https"):
             raise ValueError("Invalid development adapter configuration.")
     except (TypeError, ValueError, AttributeError):
         raise HTTPException(status_code=404, detail="Not found.") from None
+    return registration
+
+
+def _registration(request: Request):
+    """Fail closed on noncanonical request scheme or Host."""
+    registration = configured_registration()
+    if (request.url.scheme != "https"
+            or request.headers.getlist("host") != [urlsplit(registration.binding.issuer).netloc]):
+        raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
     return registration
 
 
