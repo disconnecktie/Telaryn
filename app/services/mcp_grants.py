@@ -192,6 +192,20 @@ def verify_mcp_grant(
     Use a fresh transaction per invocation; no caller-controlled user or
     workspace overrides, and no cached authorization result.
     """
+    return _verify_mcp_grant(db, token=token, binding=binding, required_scope=required_scope)
+
+
+def verify_mcp_transport_grant(db: Session, *, token: str, binding: MCPBinding) -> MCPReadPrincipal:
+    """Authenticate discovery/transport, not an individual tool permission.
+
+    Pick a scope from the stored grant, never from a request. Every future
+    tool must independently verify its own explicit required scope.
+    """
+    return _verify_mcp_grant(db, token=token, binding=binding, required_scope=None,
+                             transport=True)
+
+
+def _verify_mcp_grant(db, *, token, binding, required_scope, transport=False):
     now = utc_now()
     row = db.execute(
         select(MCPGrant.user_id, MCPGrant.workspace_id, MCPGrant.scopes).where(
@@ -200,9 +214,12 @@ def verify_mcp_grant(
     ).one_or_none()
     if row is None:
         raise MCPAccessDenied("MCP access denied.")
+    scopes = frozenset(row.scopes.split(" "))
+    if transport:
+        required_scope = min(scopes) if scopes else None
     return require_mcp_read_access(
         db, user_id=row.user_id, workspace_id=row.workspace_id,
-        granted_scopes=frozenset(row.scopes.split(" ")), required_scope=required_scope,
+        granted_scopes=scopes, required_scope=required_scope,
     )
 
 
