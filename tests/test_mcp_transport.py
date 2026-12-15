@@ -213,3 +213,34 @@ def test_body_bound_and_media(fixture):
                        headers=headers(projects) | {"Content-Type": "application/json"}).status_code == 413
     assert client.post("/mcp", content=b"{}", headers=headers(projects)).status_code == 415
     assert post(client, projects, **{"Content-Encoding": "gzip"}).status_code == 415
+
+
+def test_protocol_header_rejection(fixture):
+    client, _, projects, _, _ = fixture
+    response = post(client, projects, **{"MCP-Protocol-Version": MARKER})
+    assert response.status_code == 400
+    assert MARKER not in response.text
+
+
+def test_application_wiring_and_response_protection(fixture, monkeypatch):
+    import app.main as main_module
+
+    _, _, projects, _, _ = fixture
+
+    async def idle_worker(stop):
+        await stop.wait()
+
+    monkeypatch.setattr(main_module, "run_project_review_worker", idle_worker)
+    monkeypatch.setattr(main_module, "run_work_intake_worker", idle_worker)
+    monkeypatch.setattr(main_module, "maintenance_enabled", lambda: False)
+    monkeypatch.setattr(main_module, "database_migration_state", lambda _url: "current")
+    with TestClient(main_module.app, base_url=ISSUER) as client:
+        response = post(client, projects)
+        assert response.status_code == 200, response.text
+        assert response.headers["cache-control"] == "no-store"
+        assert client.get(META).status_code == 200
+        assert client.get("/health").status_code == 200
+        monkeypatch.setattr(settings, "mcp_transport_dev_enabled", False)
+        assert post(client, projects).status_code == 404
+        assert client.get(META).status_code == 404
+        assert client.get("/health").status_code == 200
