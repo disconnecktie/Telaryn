@@ -49,6 +49,7 @@ class ReadToolOutcome(StrEnum):
     ACCESS_DENIED = "access_denied"
     NOT_FOUND = "not_found"
     UNEXPECTED_FAILURE = "unexpected_failure"
+    TIMEOUT = "timeout"
 
 
 class ActorKind(StrEnum):

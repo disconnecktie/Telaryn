@@ -1,6 +1,7 @@
 """Explicit, read-only MCP tool adapters; no ORM objects or caller identities."""
 from dataclasses import dataclass
 import json
+from time import monotonic
 from typing import Callable, Literal
 
 from mcp import types
@@ -9,10 +10,14 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
 from app.core.diagnostics import log_diagnostic_event
 from app.services.mcp_authorization import MCPAccessDenied, PROJECT_READ, TICKET_READ
 from app.services.mcp_grants import MCPBinding
+from app.services.mcp_resource_limits import (
+    MAX_SUBJECT_BUCKETS, SUBJECT_BURST, SUBJECT_PER_MINUTE, TOOL_DEADLINE_SECONDS, TokenBudget,
+)
 from app.services.mcp_security_audit import (
     ActorKind, ReadToolName, ReadToolOutcome, SecurityEvent, record_mcp_security_event,
 )
@@ -133,6 +138,8 @@ class TelarynReadMCP(FastMCP):
     def __init__(self, *args, binding: MCPBinding, session_factory, **kwargs):
         self.binding = binding
         self.session_factory = session_factory
+        self.subject_budget = TokenBudget(burst=SUBJECT_BURST, per_minute=SUBJECT_PER_MINUTE,
+                                          max_keys=MAX_SUBJECT_BUCKETS)
         super().__init__(*args, **kwargs)
 
     def _token(self):
@@ -175,6 +182,11 @@ class TelarynReadMCP(FastMCP):
         credential = self._token()
         if tool is None or credential is None:
             return _error("Tool unavailable or insufficient permission.")
+        retry = self.subject_budget.admit(credential.subject_user_id)
+        if retry:
+            # No audit insert for throttled requests: do not amplify floods.
+            return _error(f"Tool rate exceeded. Retry after {retry} seconds.")
+        started = monotonic()
         outcome = ReadToolOutcome.UNEXPECTED_FAILURE
         try:
             if tool.scope not in credential.scopes:
@@ -185,11 +197,15 @@ class TelarynReadMCP(FastMCP):
             else:
                 validated = tool.args.model_validate(arguments).model_dump()
                 result = await run_in_threadpool(self._invoke, tool, credential.token, validated)
-                response = types.CallToolResult(
-                    isError=False, structuredContent=result,
-                    content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=True))],
-                )
-                outcome = ReadToolOutcome.SUCCESS
+                if monotonic() - started >= TOOL_DEADLINE_SECONDS:
+                    outcome = ReadToolOutcome.TIMEOUT
+                    response = _error("Tool execution timed out.")
+                else:
+                    response = types.CallToolResult(
+                        isError=False, structuredContent=result,
+                        content=[types.TextContent(type="text", text=json.dumps(result, ensure_ascii=True))],
+                    )
+                    outcome = ReadToolOutcome.SUCCESS
         except (ValidationError, projects.MCPProjectInputError, tickets.MCPTicketInputError):
             outcome = ReadToolOutcome.INVALID_ARGUMENTS
             response = _error("Invalid tool arguments.")
@@ -199,6 +215,14 @@ class TelarynReadMCP(FastMCP):
         except (projects.MCPProjectNotFound, tickets.MCPTicketNotFound, children.MCPChildNotFound):
             outcome = ReadToolOutcome.NOT_FOUND
             response = _error("Resource not found.")
+        except (PoolTimeoutError, DBAPIError) as error:
+            # PostgreSQL cancellation and lock timeout, or bounded pool checkout.
+            # Never expose or log the driver exception text.
+            if isinstance(error, PoolTimeoutError) or getattr(error.orig, "sqlstate", None) in {"57014", "55P03"}:
+                outcome = ReadToolOutcome.TIMEOUT
+                response = _error("Tool execution timed out.")
+            else:
+                response = _error("Tool execution failed.")
         except Exception:
             response = _error("Tool execution failed.")
 
@@ -211,4 +235,8 @@ class TelarynReadMCP(FastMCP):
             log_diagnostic_event("mcp_read_tool", operation=tool.name, outcome="audit_failure")
             return _error("Tool execution failed.")
         log_diagnostic_event("mcp_read_tool", operation=tool.name, outcome=outcome.value)
+        # A completed audit can itself consume the remaining delivery budget.
+        # Do not abandon a worker thread or release the concurrency slot early.
+        if outcome == ReadToolOutcome.SUCCESS and monotonic() - started >= TOOL_DEADLINE_SECONDS:
+            return _error("Tool execution timed out.")
         return response

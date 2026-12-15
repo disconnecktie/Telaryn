@@ -736,6 +736,67 @@ def verify_mcp_tool_audit() -> None:
                 "Audit unexpectedly changed credential revocation.")
 
 
+
+def verify_mcp_resource_limits() -> None:
+    """Prove the isolated MCP pool enforces real PostgreSQL statement and lock bounds."""
+    from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
+    from contextlib import ExitStack
+    from app.services.mcp_resource_limits import (
+        mcp_session_factory, PG_POOL_SIZE, PG_STATEMENT_TIMEOUT_MS,
+        PG_LOCK_TIMEOUT_MS, PG_IDLE_TRANSACTION_TIMEOUT_MS,
+    )
+
+    def timeouts(db):
+        return dict(db.execute(text(
+            "SELECT name, setting FROM pg_settings WHERE name IN "
+            "('statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout')"
+        )).all())
+
+    with SessionLocal() as db:
+        baseline = timeouts(db)
+    with mcp_session_factory(SessionLocal) as factory:
+        require(factory is not SessionLocal, "MCP shared the browser database pool.")
+        with factory() as db:
+            expected = {"statement_timeout": str(PG_STATEMENT_TIMEOUT_MS),
+                        "lock_timeout": str(PG_LOCK_TIMEOUT_MS),
+                        "idle_in_transaction_session_timeout": str(PG_IDLE_TRANSACTION_TIMEOUT_MS)}
+            require(timeouts(db) == expected, "MCP PostgreSQL timeout configuration mismatch.")
+            try:
+                db.execute(text("SELECT pg_sleep(4)"))
+            except DBAPIError as error:
+                require(getattr(error.orig, "sqlstate", None) == "57014",
+                        "Unexpected PostgreSQL statement timeout result.")
+                db.rollback()
+            else:
+                raise RuntimeError("MCP PostgreSQL statement timeout was not enforced.")
+            require(db.scalar(text("SELECT 1")) == 1, "MCP connection did not recover after timeout.")
+
+        with factory() as holder, factory() as contender:
+            holder.execute(text("SELECT pg_advisory_xact_lock(13727)"))
+            try:
+                contender.execute(text("SELECT pg_advisory_xact_lock(13727)"))
+            except DBAPIError as error:
+                require(getattr(error.orig, "sqlstate", None) == "55P03",
+                        "Unexpected PostgreSQL lock timeout result.")
+                contender.rollback()
+            else:
+                raise RuntimeError("MCP PostgreSQL lock timeout was not enforced.")
+
+        with ExitStack() as stack:
+            for _ in range(PG_POOL_SIZE):
+                stack.enter_context(factory()).execute(text("SELECT 1"))
+            extra = stack.enter_context(factory())
+            try:
+                extra.execute(text("SELECT 1"))
+            except PoolTimeoutError:
+                pass
+            else:
+                raise RuntimeError("MCP database pool exceeded its configured capacity.")
+
+    with SessionLocal() as db:
+        require(timeouts(db) == baseline, "MCP changed browser database timeout settings.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -748,6 +809,7 @@ def main() -> None:
     verify_mcp_project_reads()
     verify_mcp_ticket_reads()
     verify_mcp_tool_audit()
+    verify_mcp_resource_limits()
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}

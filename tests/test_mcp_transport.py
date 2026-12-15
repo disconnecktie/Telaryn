@@ -562,3 +562,115 @@ def test_unexpected_failure_is_attributed(work, monkeypatch):
     assert call(client, tickets, "telaryn_list_tickets")["isError"]
     row, = read_audits(engine)
     assert row.tool_outcome == "unexpected_failure"
+
+
+def test_global_rate_limit_precedes_authentication(fixture, monkeypatch):
+    from app.services.mcp_resource_limits import TokenBudget
+
+    client, _, projects, _, _ = fixture
+    clock = [0.0]
+    runtime = client.app.state.mcp_transport
+    runtime.request_budget = TokenBudget(burst=2, per_minute=60, max_keys=1,
+                                         clock=lambda: clock[0])
+    assert post(client).status_code == 401
+    assert client.get(META).status_code == 200
+
+    def unexpected_auth(*args):
+        raise AssertionError("Throttled request reached grant lookup.")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(transport.GrantVerifier, "_verify", unexpected_auth)
+        response = post(client, projects)
+        assert response.status_code == 429
+        assert response.headers["retry-after"] == "1"
+        assert response.headers["cache-control"] == "no-store"
+    clock[0] = 1
+    assert post(client, projects).status_code == 200
+
+
+def test_subject_budget_shared_across_credentials(work, monkeypatch):
+    client, engine, projects, tickets, both = work
+    import app.api.mcp_read_tools as adapters
+    from app.services.mcp_resource_limits import TokenBudget
+
+    clock = [0.0]
+    budget = TokenBudget(burst=2, per_minute=60, max_keys=4, clock=lambda: clock[0])
+    # Replace the bound method at the class so this existing server uses
+    # a small deterministic budget, without depending on real time.
+    original = adapters.TokenBudget.admit
+    def admit(self, key):
+        if self.max_keys == adapters.MAX_SUBJECT_BUCKETS:
+            return original(budget, key)
+        return original(self, key)
+    monkeypatch.setattr(adapters.TokenBudget, "admit", admit)
+
+    assert not call(client, projects, "telaryn_list_projects")["isError"]
+    assert not call(client, tickets, "telaryn_list_tickets")["isError"]
+    response = call(client, both, "telaryn_list_tickets")
+    assert response["isError"] and response["content"][0]["text"] == "Tool rate exceeded. Retry after 1 seconds."
+    assert len(read_audits(engine)) == 2
+    clock[0] = 1
+    assert not call(client, both, "telaryn_list_tickets")["isError"]
+    assert len(read_audits(engine)) == 3
+
+
+@pytest.mark.parametrize("phase", ["read", "audit"])
+def test_late_result_withheld(work, monkeypatch, phase):
+    import app.api.mcp_read_tools as adapters
+
+    client, engine, _, tickets, _ = work
+    clock = [0.0]
+    monkeypatch.setattr(adapters, "monotonic", lambda: clock[0])
+    attribute = "_invoke" if phase == "read" else "_audit"
+    original = getattr(TelarynReadMCP, attribute)
+
+    def delayed(*args, **kwargs):
+        result = original(*args, **kwargs)
+        clock[0] = adapters.TOOL_DEADLINE_SECONDS + 1
+        return result
+
+    monkeypatch.setattr(TelarynReadMCP, attribute, delayed)
+    response = call(client, tickets, "telaryn_get_ticket", {"public_reference": VISIBLE_TICKET})
+    assert response["isError"] and "structuredContent" not in response
+    assert response["content"][0]["text"] == "Tool execution timed out."
+    row, = read_audits(engine)
+    assert row.tool_outcome == ("timeout" if phase == "read" else "success")
+
+
+@pytest.mark.parametrize("code", ["57014", "55P03", "pool"])
+def test_database_timeout_is_sanitized_and_audited(work, monkeypatch, code, caplog):
+    from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
+
+    client, engine, _, tickets, _ = work
+
+    class DriverFailure(Exception):
+        sqlstate = code
+
+    def fail(*args):
+        if code == "pool":
+            raise PoolTimeoutError(MARKER)
+        raise DBAPIError("SELECT " + MARKER, {}, DriverFailure(MARKER))
+
+    monkeypatch.setattr(TelarynReadMCP, "_invoke", fail)
+    response = call(client, tickets, "telaryn_list_tickets")
+    assert response["isError"] and response["content"][0]["text"] == "Tool execution timed out."
+    assert MARKER not in caplog.text
+    row, = read_audits(engine)
+    assert row.tool_outcome == "timeout"
+
+
+def test_credential_lookup_outage_is_retryable(fixture, monkeypatch, caplog):
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    client, engine, projects, _, _ = fixture
+
+    def fail(*args, **kwargs):
+        raise PoolTimeoutError(MARKER)
+
+    monkeypatch.setattr(transport, "verify_mcp_transport_attribution", fail)
+    response = post(client, projects)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+    assert response.headers["cache-control"] == "no-store"
+    assert MARKER not in response.text and MARKER not in caplog.text
+    assert not read_audits(engine)

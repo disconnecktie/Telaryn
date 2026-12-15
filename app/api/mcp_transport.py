@@ -17,6 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -27,6 +28,9 @@ from app.core.config import settings
 from app.db.session import SessionLocal
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
 from app.services.mcp_grants import MCPBinding, TOKEN_PATTERN, verify_mcp_transport_attribution
+from app.services.mcp_resource_limits import (
+    GLOBAL_BURST, GLOBAL_PER_MINUTE, TokenBudget, mcp_session_factory,
+)
 
 RESOURCE_PATH = "/mcp"
 METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
@@ -38,18 +42,25 @@ REQUEST_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call", "
                              "resources/templates/list", "prompts/list"})
 
 
+class MCPAuthenticationUnavailable(Exception):
+    """Sanitized, retryable credential verification failure."""
+
+
 class GrantVerifier:
-    def __init__(self, binding: MCPBinding):
+    def __init__(self, binding: MCPBinding, session_factory):
         self.binding = binding
+        self.session_factory = session_factory
 
     def _verify(self, token: str) -> AccessToken | None:
         if not TOKEN_PATTERN.fullmatch(token):
             return None
         try:
-            with SessionLocal() as db:
+            with self.session_factory() as db:
                 principal, grant_id = verify_mcp_transport_attribution(db, token=token, binding=self.binding)
         except MCPAccessDenied:
             return None
+        except SQLAlchemyError:
+            raise MCPAuthenticationUnavailable("Authentication temporarily unavailable.") from None
         return AttributedAccessToken(token=token, client_id=self.binding.client_id,
                                      scopes=sorted(principal.scopes), resource=self.binding.resource,
                                      subject_user_id=principal.user_id, workspace_id=principal.workspace_id,
@@ -65,6 +76,7 @@ class TransportRuntime:
     binding: MCPBinding
     sdk_app: object
     limiter: anyio.CapacityLimiter
+    request_budget: TokenBudget
 
 
 def transport_enabled():
@@ -83,26 +95,30 @@ async def mcp_transport_lifespan(app):
     except HTTPException:
         yield
         return
-    server = TelarynReadMCP(
-        "Telaryn", binding=binding, session_factory=SessionLocal, stateless_http=True, json_response=True, debug=False,
-        log_level="WARNING", max_request_body_size=MAX_BODY,
-        token_verifier=GrantVerifier(binding),
-        auth=AuthSettings(issuer_url=AnyHttpUrl(binding.issuer),
-                          resource_server_url=AnyHttpUrl(binding.resource),
-                          required_scopes=[], validate_token_resource=True),
-        transport_security=TransportSecuritySettings(
-            enable_dns_rebinding_protection=True,
-            allowed_hosts=[urlsplit(binding.issuer).netloc],
-            allowed_origins=[binding.issuer],
-        ),
-    )
-    sdk_app = server.streamable_http_app()
-    async with server.session_manager.run():
-        app.state.mcp_transport = TransportRuntime(binding, sdk_app, anyio.CapacityLimiter(MAX_CONCURRENT))
-        try:
-            yield
-        finally:
-            app.state.mcp_transport = None
+    with mcp_session_factory(SessionLocal) as session_factory:
+        server = TelarynReadMCP(
+            "Telaryn", binding=binding, session_factory=session_factory, stateless_http=True, json_response=True, debug=False,
+            log_level="WARNING", max_request_body_size=MAX_BODY,
+            token_verifier=GrantVerifier(binding, session_factory),
+            auth=AuthSettings(issuer_url=AnyHttpUrl(binding.issuer),
+                              resource_server_url=AnyHttpUrl(binding.resource),
+                              required_scopes=[], validate_token_resource=True),
+            transport_security=TransportSecuritySettings(
+                enable_dns_rebinding_protection=True,
+                allowed_hosts=[urlsplit(binding.issuer).netloc],
+                allowed_origins=[binding.issuer],
+            ),
+        )
+        sdk_app = server.streamable_http_app()
+        async with server.session_manager.run():
+            app.state.mcp_transport = TransportRuntime(
+                binding, sdk_app, anyio.CapacityLimiter(MAX_CONCURRENT),
+                TokenBudget(burst=GLOBAL_BURST, per_minute=GLOBAL_PER_MINUTE, max_keys=1),
+            )
+            try:
+                yield
+            finally:
+                app.state.mcp_transport = None
 
 
 def _failure(status, message):
@@ -196,6 +212,15 @@ class MCPResourceEndpoint:
         except HTTPException:
             return await _failure(404, "Not found.")(scope, receive, send)
 
+        # Bound all canonical resource requests before token parsing or DB work.
+        # No per-token or untrusted-address state is allocated here.
+        retry = runtime.request_budget.admit(0)
+        if retry:
+            return await JSONResponse(
+                {"detail": "Request rate exceeded."}, status_code=429,
+                headers={**_headers(), "Retry-After": str(retry)},
+            )(scope, receive, send)
+
         origins = request.headers.getlist("origin")
         if origins and origins != [runtime.binding.issuer]:
             return await _failure(403, "Request origin is not allowed.")(scope, receive, send)
@@ -259,14 +284,36 @@ class MCPResourceEndpoint:
 
             # Copy the ASGI scope because the SDK's Starlette app owns its
             # inner routing/authentication state. It verifies the grant anew.
+            response_started = False
+            sdk_server_error = False
+
             async def protected_send(message):
+                nonlocal response_started, sdk_server_error
                 if message["type"] == "http.response.start":
+                    # Starlette's SDK error middleware sends a 500 before
+                    # re-raising. Defer that response so we can translate a
+                    # verification outage without emitting two HTTP responses.
+                    if message["status"] == 500:
+                        sdk_server_error = True
+                        return
+                    response_started = True
                     response_headers = MutableHeaders(scope=message)
                     for name, value in _headers().items():
                         response_headers[name] = value
-                await send(message)
+                if not sdk_server_error:
+                    await send(message)
 
-            await runtime.sdk_app(dict(scope), sdk_receive, protected_send)
+            try:
+                await runtime.sdk_app(dict(scope), sdk_receive, protected_send)
+            except MCPAuthenticationUnavailable:
+                if response_started:
+                    raise
+                return await JSONResponse(
+                    {"detail": "Authentication temporarily unavailable."}, status_code=503,
+                    headers={**_headers(), "Retry-After": "2"},
+                )(scope, receive, send)
+            if sdk_server_error:
+                return await _failure(500, "MCP request failed.")(scope, receive, send)
         finally:
             runtime.limiter.release()
 

@@ -1546,3 +1546,58 @@ preservation, durable HTTP-level attribution, registry consistency,
 revocation and audit failure. Expected regression: 752. Migrated PostgreSQL
 verification also checks durable attribution after revocation. Execution and
 review remain required before merge.
+
+
+### TKT-137: bounded MCP request and database resource consumption
+
+PR #66 merged at `91ffe8d508aa624c421d6d3f3f5b8cd1bf1f2f4d`.
+Owner-reported local regression: 752 passing tests. Both post-merge
+workflows passed.
+
+The development resource transport now has a process-wide token bucket
+(30 burst, 120 requests/minute refill) before parsing credentials or
+accessing the database. It covers canonical resource and protected-resource
+metadata requests, including invalid credentials. Exhaustion returns HTTP
+429 with a conservative Retry-After. The existing eight-exchange admission
+limit and 16 KiB/10-second request-body bounds remain. Known authenticated
+tool calls also share a budget keyed only by the verified user identifier
+(20 burst, 60 calls/minute refill across that user's workspaces and grants).
+A denied tool budget returns a sanitized MCP tool error with retry guidance;
+it does not execute the service or amplify audit storage. At most 1024
+subject buckets exist; only fully replenished buckets can be evicted.
+There are no attacker-selected credential or address keys. Both budgets
+are process-local and reset at restart; neither is a distributed or
+persistent quota. An initial external fixture must use one process/replica.
+An ingress limit and OAuth route protections are separate deployment gates;
+a shared global quota alone does not prevent intentional starvation.
+
+PostgreSQL MCP authentication, reads and audit commits use a distinct
+connection pool (four connections, zero overflow, two-second pool wait,
+three-second connect timeout). Server-side connection startup options
+set a three-second per-statement timeout, one-second lock timeout and
+ten-second idle-in-transaction timeout. The ordinary browser application
+pool remains unchanged. Verify the actual deployment connection/proxy
+supports these startup options; SQLite is only a local test fixture and
+does not get these PostgreSQL bounds. Database pool checkout and server
+timeouts are not a guaranteed total network or wall-clock timeout.
+The tool adapter also applies a 15-second soft deadline from admitted tool
+dispatch: it withholds successful data if the read or audit runs late.
+No worker thread is deliberately abandoned to release capacity early;
+a stalled network or driver may still delay a response. A late audit
+commit can retain an operation-success event even when the result is
+withheld, since success does not assert response delivery. SQL statement,
+lock and pool timeout outcomes are sanitized and audited; credential
+lookup database outages return a retryable HTTP 503 rather than a false
+invalid-token response.
+
+Fifteen expected additional backend regression cases (767 total) cover
+atomic refill, bounded eviction, invalid identities, local SQLite fixture
+behavior, pre-auth and subject throttling, deadline handling, sanitized
+SQL/pool errors and authentication outages. The migrated PostgreSQL smoke
+also exercises actual statement cancellation, lock timeout, recovery,
+pool capacity and unchanged browser timeout settings. Execution is required
+before merge. No new dependencies, migration, exposed write tools, gateway
+configuration or production activation. Audit retention/storage policy,
+dependency vulnerability review, OAuth/ingress protections and external
+client/deployment compatibility remain release gates. Escalate to a shared
+limiter only when multiple replicas or measured demand justify it.
