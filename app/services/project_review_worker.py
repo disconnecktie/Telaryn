@@ -25,7 +25,7 @@ def _claim_next_project_review() -> bool:
     db = SessionLocal()
     try:
         lease_cutoff = utc_now() - timedelta(
-            seconds=settings.project_review_running_lease_seconds
+            seconds=settings.effective_project_review_lease_seconds
         )
         try:
             candidate_id = db.scalar(
