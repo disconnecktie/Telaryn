@@ -1329,3 +1329,46 @@ adds a ticket-read proof. Local and CI execution must be confirmed before
 merge. No child records, full-text search, activity history, write
 capabilities, MCP transport, production enablement, dependencies, or
 schema migrations in this increment.
+
+### Phase 3: credential-bound acceptance criterion and subtask reads (PR candidate)
+
+PR #60 merged at `e47dfcc3e22ae5fddbcce05cb76fecfa87d2f2fb`.
+Owner-reported full backend regression: 573 tests passed.
+Post-merge Source Review CI 49533860815 and Private History Secret
+Audit 49533860622 passed.
+
+Four internal services list and retrieve acceptance criteria and subtasks
+using a live `tickets:read` grant. They reuse the guarded ticket statement
+from the previous increment. The eligible-ticket CTE and child projection
+are executed as one data statement, so no separate cached parent lookup
+can authorize disclosure. Exact workspace, AI-enabled ticket and eligible
+same-workspace parent project, and archive opt-in remain mandatory.
+An authorized empty or exhausted list returns an empty page; private,
+foreign, missing, inconsistent or excluded archived parents all return
+the same ticket-not-found result. Individual child lookups return the
+same child-not-found result for hidden parents and absent children.
+
+Use the existing full public references (TKT-…-AC-001 and TKT-…-ST-001).
+Cursors are canonical, bound to the requested ticket and child kind,
+and use immutable positive numeric reference numbers rather than mutable
+display sort order. Numeric gaps, references beyond 999 and display
+reordering do not invalidate the keyset. The cursor need not refer to
+an existing child. Pages default to 10 and are capped at 20; display
+sort order is included for reconstruction. No hidden totals, internal
+identifiers or full ORM records are returned. Content and deferral
+reason are individually limited to 2,000 characters, with explicit
+truncated-field names. Subtask title is bounded to 200 characters.
+Completion and deferral states are preserved as stored. There is no
+unbounded full-text retrieval in this increment.
+
+Forty-two expected additional SQLite test cases (615 expected total)
+cover scalar projections, live authorization, inherited privacy,
+numeric cursor behavior, empty pages, archive opt-in, malformed input
+and grant/ticket/project changes between verification and data
+selection. The existing disposable PostgreSQL runner adds child
+pagination, truncation, privacy, archive and revocation checks.
+Execution is required before merge. A concurrent change visible to the
+data statement denies disclosure; an already completed read cannot be
+recalled. No snapshot across pages is promised. No new schema migration,
+dependency, browser route, MCP transport, write capability or production
+activation.
