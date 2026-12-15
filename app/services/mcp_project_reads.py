@@ -11,18 +11,13 @@ from datetime import date
 import re
 
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import exists, func, select
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.core.time import utc_now
 from app.models.identifiers import PUBLIC_ID_ALPHABET
-from app.models.mcp_grant import MCPGrant
 from app.models.project import Project
-from app.models.user import User
-from app.models.workspace import Workspace
-from app.models.workspace_membership import WorkspaceMembership
 from app.services.mcp_authorization import PROJECT_READ
-from app.services.mcp_grants import MCPBinding, live_mcp_grant_filters, verify_mcp_grant
+from app.services.mcp_grants import MCPBinding, live_mcp_read_predicate, verify_mcp_grant
 from app.services.workspaces import workspace_project_statement
 
 DEFAULT_PAGE_SIZE = 20
@@ -74,19 +69,7 @@ def _guarded_projects(db, *, token, binding, include_archived, columns):
         raise MCPProjectInputError("Invalid archive filter.")
     # Check the exact credential and live membership again in the same SQL
     # statement that returns project fields. No authorization result is cached.
-    permitted = exists(select(MCPGrant.id).join(
-        User, User.id == MCPGrant.user_id,
-    ).join(WorkspaceMembership,
-        (WorkspaceMembership.user_id == MCPGrant.user_id)
-        & (WorkspaceMembership.workspace_id == MCPGrant.workspace_id),
-    ).join(Workspace, Workspace.id == MCPGrant.workspace_id).where(
-        *live_mcp_grant_filters(token=token, binding=binding, now=utc_now()),
-        MCPGrant.user_id == principal.user_id,
-        MCPGrant.workspace_id == principal.workspace_id,
-        MCPGrant.scopes == " ".join(sorted(principal.scopes)),
-        WorkspaceMembership.role == principal.role,
-        User.account_status == "active",
-    ))
+    permitted = live_mcp_read_predicate(token=token, binding=binding, principal=principal)
     query = workspace_project_statement(principal.workspace_id, *columns).where(
         Project.ai_context_enabled.is_(True), permitted,
     )
