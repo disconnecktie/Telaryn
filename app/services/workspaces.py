@@ -60,10 +60,19 @@ def get_or_create_bootstrap_workspace(db: Session) -> Workspace:
     return workspace
 
 
+def workspace_project_statement(workspace_id: int, *columns):
+    """Shared explicit workspace boundary, with optional scalar projection.
+
+    The caller must establish workspace authority independently. This helper
+    never resolves browser identity, defaults, or bootstrap state.
+    """
+    return select(*(columns or (Project,))).where(Project.workspace_id == workspace_id)
+
+
 def get_workspace_project(db: Session, *, workspace_id: int, project_id: int) -> Project | None:
     """Resolve a project only when it belongs to the active workspace."""
     return db.scalar(
-        select(Project).where(Project.id == project_id, Project.workspace_id == workspace_id)
+        workspace_project_statement(workspace_id).where(Project.id == project_id)
     )
 
 

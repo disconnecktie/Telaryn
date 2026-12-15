@@ -344,6 +344,63 @@ def verify_mcp_maintenance(email: str) -> None:
                 "PostgreSQL maintenance schedule did not advance.")
 
 
+def verify_mcp_project_reads() -> None:
+    """Prove real workspace and privacy predicates against migrated PostgreSQL."""
+    from app.services.mcp_authorization import PROJECT_READ
+    from app.services.mcp_grants import MCPBinding, issue_mcp_grant, revoke_mcp_grant
+    from app.services.mcp_project_reads import (
+        list_mcp_projects, get_mcp_project, MCPProjectNotFound,
+    )
+    from app.services.mcp_authorization import MCPAccessDenied
+
+    email = create_verification_identity(secrets.token_urlsafe(24))
+    binding = MCPBinding("https://auth.example.test/", "postgres-project-read-test",
+                         "https://mcp.example.test/mcp")
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        alpha = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        bravo = Workspace(name="Other verification workspace", created_by_user_id=user.id)
+        db.add(bravo)
+        db.flush()
+        db.add(WorkspaceMembership(user_id=user.id, workspace_id=bravo.id, role="owner"))
+        db.flush()
+        visible = Project(workspace_id=alpha.id, name="Visible verification project",
+                          description="x" * 2500, ai_context_enabled=True)
+        private = Project(workspace_id=alpha.id, name="Private verification project",
+                          ai_context_enabled=False)
+        foreign = Project(workspace_id=bravo.id, name="Foreign verification project",
+                          ai_context_enabled=True)
+        db.add_all([visible, private, foreign])
+        db.flush()
+        visible_ref, private_ref, foreign_ref = visible.public_id, private.public_id, foreign.public_id
+        _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=alpha.id,
+                                  scopes=frozenset({PROJECT_READ}), binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        page = list_mcp_projects(db, token=token, binding=binding, limit=1)
+        require([item.public_reference for item in page.projects] == [visible_ref]
+                and page.next_cursor is None, "MCP project pagination disclosed hidden work.")
+        detail = get_mcp_project(db, token=token, binding=binding, public_reference=visible_ref)
+        require(detail.description == "x" * 2000 and detail.truncated_fields == ("description",),
+                "MCP project context was not bounded.")
+        for reference in (private_ref, foreign_ref):
+            try:
+                get_mcp_project(db, token=token, binding=binding, public_reference=reference)
+            except MCPProjectNotFound:
+                pass
+            else:
+                raise RuntimeError("MCP project detail disclosed hidden work.")
+        revoke_mcp_grant(db, token=token, binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        try:
+            list_mcp_projects(db, token=token, binding=binding)
+        except MCPAccessDenied:
+            pass
+        else:
+            raise RuntimeError("Revoked credential returned MCP project data.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -353,6 +410,7 @@ def main() -> None:
     verify_mcp_grant_persistence(email)
     verify_mcp_code_exchange(email)
     verify_mcp_maintenance(email)
+    verify_mcp_project_reads()
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}
