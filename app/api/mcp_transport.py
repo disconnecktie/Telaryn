@@ -17,6 +17,7 @@ from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import AnyHttpUrl, ValidationError
 from starlette.concurrency import run_in_threadpool
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.datastructures import MutableHeaders
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -41,6 +42,10 @@ REQUEST_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call", "
                              "resources/templates/list", "prompts/list"})
 
 
+class MCPAuthenticationUnavailable(Exception):
+    """Sanitized, retryable credential verification failure."""
+
+
 class GrantVerifier:
     def __init__(self, binding: MCPBinding, session_factory):
         self.binding = binding
@@ -54,6 +59,8 @@ class GrantVerifier:
                 principal, grant_id = verify_mcp_transport_attribution(db, token=token, binding=self.binding)
         except MCPAccessDenied:
             return None
+        except SQLAlchemyError:
+            raise MCPAuthenticationUnavailable("Authentication temporarily unavailable.") from None
         return AttributedAccessToken(token=token, client_id=self.binding.client_id,
                                      scopes=sorted(principal.scopes), resource=self.binding.resource,
                                      subject_user_id=principal.user_id, workspace_id=principal.workspace_id,
@@ -277,14 +284,36 @@ class MCPResourceEndpoint:
 
             # Copy the ASGI scope because the SDK's Starlette app owns its
             # inner routing/authentication state. It verifies the grant anew.
+            response_started = False
+            sdk_server_error = False
+
             async def protected_send(message):
+                nonlocal response_started, sdk_server_error
                 if message["type"] == "http.response.start":
+                    # Starlette's SDK error middleware sends a 500 before
+                    # re-raising. Defer that response so we can translate a
+                    # verification outage without emitting two HTTP responses.
+                    if message["status"] == 500:
+                        sdk_server_error = True
+                        return
+                    response_started = True
                     response_headers = MutableHeaders(scope=message)
                     for name, value in _headers().items():
                         response_headers[name] = value
-                await send(message)
+                if not sdk_server_error:
+                    await send(message)
 
-            await runtime.sdk_app(dict(scope), sdk_receive, protected_send)
+            try:
+                await runtime.sdk_app(dict(scope), sdk_receive, protected_send)
+            except MCPAuthenticationUnavailable:
+                if response_started:
+                    raise
+                return await JSONResponse(
+                    {"detail": "Authentication temporarily unavailable."}, status_code=503,
+                    headers={**_headers(), "Retry-After": "2"},
+                )(scope, receive, send)
+            if sdk_server_error:
+                return await _failure(500, "MCP request failed.")(scope, receive, send)
         finally:
             runtime.limiter.release()
 
