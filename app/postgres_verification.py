@@ -408,6 +408,10 @@ def verify_mcp_ticket_reads() -> None:
     from app.services.mcp_ticket_reads import (
         list_mcp_tickets, get_mcp_ticket, MCPTicketNotFound,
     )
+    from app.services.mcp_ticket_child_reads import (
+        list_mcp_acceptance_criteria, list_mcp_subtasks,
+        get_mcp_acceptance_criterion, get_mcp_subtask, MCPChildNotFound,
+    )
     from app.models.ticket import TicketStatus
     from app.core.time import utc_now
 
@@ -446,6 +450,19 @@ def verify_mcp_ticket_reads() -> None:
             visible.public_id, unassigned.public_id, archive_ticket.public_id, parent.public_id,
         )
         hidden_refs = [ticket.public_id for ticket in hidden]
+        for ticket in (visible, archive_ticket, *hidden):
+            db.add_all([
+                AcceptanceCriterion(ticket_id=ticket.id, reference_number=1, text="x" * 2500,
+                                    deferred=True, deferred_reason="r" * 2500),
+                Subtask(ticket_id=ticket.id, reference_number=1, title="Verification subtask",
+                        description="x" * 2500, status=SubtaskStatus.DEFERRED,
+                        deferred_reason="r" * 2500),
+            ])
+        db.add_all([
+            AcceptanceCriterion(ticket_id=visible.id, reference_number=1000, text="Later criterion"),
+            Subtask(ticket_id=visible.id, reference_number=1000, title="Later subtask"),
+        ])
+        db.flush()
         _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=alpha.id,
                                   scopes=frozenset({TICKET_READ}), binding=binding)
         db.commit()
@@ -475,6 +492,44 @@ def verify_mcp_ticket_reads() -> None:
                 pass
             else:
                 raise RuntimeError("MCP ticket detail disclosed hidden work.")
+        for kind, listing, getter, item_field, text_field in (
+            ("AC", list_mcp_acceptance_criteria, get_mcp_acceptance_criterion, "acceptance_criteria", "text"),
+            ("ST", list_mcp_subtasks, get_mcp_subtask, "subtasks", "description"),
+        ):
+            args = dict(token=token, binding=binding, ticket_reference=visible_ref)
+            child_page = listing(db, **args, limit=1)
+            first_ref = f"{visible_ref}-{kind}-001"
+            last_ref = f"{visible_ref}-{kind}-1000"
+            require(child_page.next_cursor == first_ref, "MCP child first cursor mismatch.")
+            require([item.public_reference for item in getattr(child_page, item_field)] == [first_ref],
+                    "MCP child first page mismatch.")
+            last_page = listing(db, **args, cursor=first_ref, limit=1)
+            require([item.public_reference for item in getattr(last_page, item_field)] == [last_ref]
+                    and last_page.next_cursor is None, "MCP child numeric pagination mismatch.")
+            item = getter(db, **args, public_reference=first_ref)
+            require(getattr(item, text_field) == "x" * 2000 and item.deferred_reason == "r" * 2000
+                    and item.truncated_fields == (text_field, "deferred_reason"),
+                    "MCP child bounds mismatch.")
+            empty = listing(db, token=token, binding=binding, ticket_reference=unassigned_ref)
+            require(not getattr(empty, item_field) and empty.next_cursor is None,
+                    "Authorized empty ticket did not yield empty child page.")
+            require(len(getattr(listing(db, token=token, binding=binding, ticket_reference=archived_ref,
+                                        include_archived=True), item_field)) == 1,
+                    "MCP child archive opt-in failed.")
+            for reference in (*hidden_refs, archived_ref):
+                try:
+                    listing(db, token=token, binding=binding, ticket_reference=reference)
+                except MCPTicketNotFound:
+                    pass
+                else:
+                    raise RuntimeError("MCP child list disclosed hidden work.")
+                try:
+                    getter(db, token=token, binding=binding, ticket_reference=reference,
+                           public_reference=f"{reference}-{kind}-001")
+                except MCPChildNotFound:
+                    pass
+                else:
+                    raise RuntimeError("MCP child detail disclosed hidden work.")
         revoke_mcp_grant(db, token=token, binding=binding)
         db.commit()
     with SessionLocal() as db:
@@ -484,6 +539,14 @@ def verify_mcp_ticket_reads() -> None:
             pass
         else:
             raise RuntimeError("Revoked credential returned MCP ticket data.")
+        for listing in (list_mcp_acceptance_criteria, list_mcp_subtasks):
+            try:
+                listing(db, token=token, binding=binding, ticket_reference=visible_ref)
+            except MCPAccessDenied:
+                pass
+            else:
+                raise RuntimeError("Revoked credential returned MCP child data.")
+
 
 
 def main() -> None:
