@@ -1293,3 +1293,39 @@ Refresh exact-head CI for this documentation-only commit.
 Ticket reads, child records, filtered aggregates,
 transport-level input schemas, tool audit attribution and
 end-to-end external compatibility remain separate increments.
+
+### Phase 3: credential-bound ticket listing and detail (PR candidate)
+
+Internal read services `list_mcp_tickets` and `get_mcp_ticket` require a
+fresh, trusted binding and a live grant with `tickets:read`. Project-only
+credentials cannot read tickets. Browser ticket resolution and MCP share
+the explicit workspace statement boundary; existing browser behavior is
+unchanged. The project and ticket MCP services share the statement-time
+grant, account, and membership predicate.
+
+Assigned tickets require both the ticket and its parent project to allow AI
+context and the parent to belong to the same workspace. A missing or
+inconsistent parent fails closed. Unassigned tickets are eligible only
+when their own AI context flag permits it. Active projects are the default;
+archived project tickets require explicit opt-in, which does not override
+privacy. A ticket's eligible parent public reference is relationship
+metadata; no parent description, name, or private metadata is returned.
+
+List results use opaque public-reference keyset pagination (20 default,
+50 maximum), optional exact project public reference and status filters,
+and no hidden totals or internal identifiers. Detail projects only
+approved scalar fields and bounds description to 2,000 characters with
+an explicit truncation marker. Foreign, private, archived-by-default,
+inconsistent and absent ticket references share a generic not-found result.
+Queries recheck the grant and privacy predicates in the data statement;
+changes visible to that statement deny disclosure. Revocation after the
+data statement but before transport delivery remains outside this
+increment's guarantee.
+
+Disposable SQLite coverage exercises authorization, filters, pagination,
+projection, privacy changes, and simulated changes between verification
+and data selection. The existing migrated PostgreSQL verification runner
+adds a ticket-read proof. Local and CI execution must be confirmed before
+merge. No child records, full-text search, activity history, write
+capabilities, MCP transport, production enablement, dependencies, or
+schema migrations in this increment.
