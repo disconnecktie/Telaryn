@@ -111,10 +111,15 @@ def require_active_ticket(ticket: Ticket) -> None:
         )
 
 
+def workspace_ticket_statement(workspace_id: int, *columns):
+    """Shared workspace boundary for ticket reads; authority is caller-established."""
+    return select(*(columns or (Ticket,))).where(Ticket.workspace_id == workspace_id)
+
+
 def get_workspace_ticket(db: Session, *, workspace_id: int, ticket_id: int) -> Ticket | None:
     """Resolve a ticket only when it belongs to the active workspace."""
     return db.scalar(
-        select(Ticket).where(Ticket.id == ticket_id, Ticket.workspace_id == workspace_id)
+        workspace_ticket_statement(workspace_id).where(Ticket.id == ticket_id)
     )
 
 
