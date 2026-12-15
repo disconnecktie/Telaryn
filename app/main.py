@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.ai_reviews import router as ai_reviews_router
 from app.api.auth import router as auth_router
 from app.api.mcp_oauth import router as mcp_oauth_router, _headers as mcp_oauth_headers
+from app.api.mcp_transport import mcp_transport_lifespan, install_mcp_transport
 from app.api.access_requests import router as access_requests_router
 from app.api.ai_drafts import router as ai_drafts_router
 from app.api.acceptance_criteria import router as acceptance_criteria_router
@@ -70,7 +71,8 @@ async def lifespan(_app: FastAPI):
     if maintenance_enabled():
         workers.append(asyncio.create_task(run_mcp_maintenance_worker(stop_workers)))
     try:
-        yield
+        async with mcp_transport_lifespan(_app):
+            yield
     finally:
         stop_workers.set()
         await asyncio.gather(*workers)
@@ -163,7 +165,8 @@ async def protect_mcp_oauth_responses(request: Request, call_next):
     """Apply no-store and document protections even to middleware errors."""
     response = await call_next(request)
     if (request.url.path.startswith("/mcp-oauth/")
-            or request.url.path == "/.well-known/oauth-authorization-server"):
+            or request.url.path in {"/.well-known/oauth-authorization-server",
+                                    "/.well-known/oauth-protected-resource/mcp", "/mcp"}):
         for name, value in mcp_oauth_headers().items():
             response.headers.setdefault(name, value)
     return response
@@ -176,6 +179,7 @@ app.add_middleware(TicketResponseTransmissionMiddleware)
 
 app.include_router(auth_router)
 app.include_router(mcp_oauth_router)
+install_mcp_transport(app)
 protected = [Depends(require_auth_context)]
 app.include_router(tickets_router, dependencies=protected)
 app.include_router(projects_router, dependencies=protected)
