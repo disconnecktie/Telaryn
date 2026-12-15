@@ -412,6 +412,9 @@ def verify_mcp_ticket_reads() -> None:
         list_mcp_acceptance_criteria, list_mcp_subtasks,
         get_mcp_acceptance_criterion, get_mcp_subtask, MCPChildNotFound,
     )
+    from app.services.mcp_ticket_history_reads import (
+        list_mcp_ticket_updates, list_mcp_ticket_status_history, list_mcp_ticket_activity_history,
+    )
     from app.models.ticket import TicketStatus
     from app.core.time import utc_now
 
@@ -461,6 +464,27 @@ def verify_mcp_ticket_reads() -> None:
         db.add_all([
             AcceptanceCriterion(ticket_id=visible.id, reference_number=1000, text="Later criterion"),
             Subtask(ticket_id=visible.id, reference_number=1000, title="Later subtask"),
+        ])
+        db.flush()
+        history_stamp = utc_now()
+        marker = "PRIVATE-HISTORY-MARKER"
+        for ticket in (visible, archive_ticket, *hidden):
+            db.add_all([
+                TicketUpdateEntry(ticket_id=ticket.id, content="x" * 2500,
+                                  created_at=history_stamp, imported=True, imported_author=marker),
+                TicketStatusEvent(ticket_id=ticket.id, from_status="ready", to_status="done",
+                                  created_at=history_stamp, imported=True, imported_author=marker, note=marker),
+                TicketActivityEvent(ticket_id=ticket.id, event_type="ticket_created", field_name="title",
+                                    created_at=history_stamp, imported=True, actor_id=marker,
+                                    new_value={"private": marker}, note=marker),
+            ])
+        db.flush()
+        db.add_all([
+            TicketUpdateEntry(ticket_id=visible.id, content="Later tied note", created_at=history_stamp),
+            TicketStatusEvent(ticket_id=visible.id, from_status=marker, to_status="done",
+                              created_at=history_stamp, note=marker, imported=True),
+            TicketActivityEvent(ticket_id=visible.id, event_type=marker, field_name=marker,
+                                created_at=history_stamp, previous_value={"private": marker}, imported=True),
         ])
         db.flush()
         _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=alpha.id,
@@ -530,6 +554,40 @@ def verify_mcp_ticket_reads() -> None:
                     pass
                 else:
                     raise RuntimeError("MCP child detail disclosed hidden work.")
+        for listing in (list_mcp_ticket_updates, list_mcp_ticket_status_history,
+                        list_mcp_ticket_activity_history):
+            args = dict(token=token, binding=binding, ticket_reference=visible_ref)
+            first = listing(db, **args, limit=1)
+            require(len(first.items) == 1 and first.next_cursor is not None,
+                    "MCP history first page mismatch.")
+            last = listing(db, **args, limit=1, cursor=first.next_cursor)
+            require(len(last.items) == 1 and last.next_cursor is None,
+                    "MCP history tied timestamp pagination failed.")
+            require(first.items + last.items == listing(db, **args).items,
+                    "MCP history pagination did not preserve ordering.")
+            require(marker not in first.model_dump_json() and marker not in last.model_dump_json(),
+                    "MCP history disclosed excluded metadata.")
+            if listing is list_mcp_ticket_updates:
+                require(last.items[0].content == "x" * 2000
+                        and last.items[0].truncated_fields == ("content",),
+                        "MCP progress content bound failed.")
+            elif listing is list_mcp_ticket_status_history:
+                require(first.items[0].from_status is None, "Unrecognized status was not suppressed.")
+            else:
+                require(first.items[0].event_type == "other" and first.items[0].field_name is None,
+                        "Unrecognized event metadata was not suppressed.")
+            require(not listing(db, token=token, binding=binding,
+                                ticket_reference=unassigned_ref).items,
+                    "Authorized empty history did not return empty page.")
+            require(len(listing(db, token=token, binding=binding, ticket_reference=archived_ref,
+                                include_archived=True).items) == 1, "History archive opt-in failed.")
+            for reference in (*hidden_refs, archived_ref):
+                try:
+                    listing(db, token=token, binding=binding, ticket_reference=reference)
+                except MCPTicketNotFound:
+                    pass
+                else:
+                    raise RuntimeError("MCP history disclosed hidden work.")
         revoke_mcp_grant(db, token=token, binding=binding)
         db.commit()
     with SessionLocal() as db:
@@ -546,6 +604,14 @@ def verify_mcp_ticket_reads() -> None:
                 pass
             else:
                 raise RuntimeError("Revoked credential returned MCP child data.")
+        for listing in (list_mcp_ticket_updates, list_mcp_ticket_status_history,
+                        list_mcp_ticket_activity_history):
+            try:
+                listing(db, token=token, binding=binding, ticket_reference=visible_ref)
+            except MCPAccessDenied:
+                pass
+            else:
+                raise RuntimeError("Revoked credential returned MCP history.")
 
 
 
