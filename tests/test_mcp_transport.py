@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import timedelta
 
 import pytest
+from jsonschema import validate as validate_json_schema
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, select
@@ -353,6 +354,8 @@ def test_every_read_adapter(work, name, args, field, expected):
     client, _, _, _, both = work
     payload = success(client, both, "telaryn_" + name, args)
     assert payload[field] == expected
+    definition = next(tool.definition() for tool in TOOLS if tool.name == "telaryn_" + name)
+    validate_json_schema(payload, definition.outputSchema)
     if name == "list_tickets":
         assert [row["public_reference"] for row in payload["tickets"]] == [VISIBLE_TICKET]
     if name == "list_acceptance_criteria":
