@@ -340,3 +340,45 @@ def test_project_review_preserves_independent_child_counts(monkeypatch):
             patch.setitem(first, field, [value] * (MAX_REVIEW_CHILD_ITEMS + 1))
             with pytest.raises(AIProviderInvalidResponseError):
                 provider.review_project(snapshot)
+
+
+def test_project_settings_are_isolated_from_ticket_requests(monkeypatch):
+    from types import SimpleNamespace
+    from app.ai import factory
+    from app.core.config import Settings
+
+    monkeypatch.setenv("PROJECT_REVIEW_REASONING_EFFORT", "medium")
+    monkeypatch.setenv("PROJECT_REVIEW_TIMEOUT_SECONDS", "225")
+    config = Settings(_env_file=None, ai_provider="openai", openai_api_key="test",
+                      ai_request_timeout_seconds=45, ai_review_reasoning_effort="low",
+                      project_review_running_lease_seconds=180)
+    assert config.effective_project_review_lease_seconds == 255
+    assert config.project_review_running_lease_seconds == 180
+    config.project_review_running_lease_seconds = 300
+    assert config.effective_project_review_lease_seconds == 300
+    monkeypatch.setattr(factory, "settings", config)
+    monkeypatch.setattr(openai_provider, "OpenAI", _FakeOpenAI)
+    provider = factory.get_ai_provider()
+    assert provider.client.options["timeout"] == 45
+    assert provider.client.options["max_retries"] == 0
+    requests = []
+    original = provider.client.responses.create
+
+    def create(**options):
+        requests.append(options)
+        if options["text"]["format"]["name"] == "atlas_project_review":
+            return _FakeResponse(json.dumps({
+                "outcome": "no_material_concerns", "summary": "OK", "findings": [],
+                "risks": [], "planning_guidance": [], "proposals": [], "recommended_focus": None,
+            }))
+        return original(**options)
+
+    monkeypatch.setattr(provider.client.responses, "create", create)
+    provider.review_project(SimpleNamespace(model_dump_json=lambda: "{}"))
+    provider.review_ticket(WorkContext(title="Test", description=None, project_name=None,
+                                       status="ready", priority="medium", ticket_type="task"))
+    project, ticket = requests
+    assert project["timeout"] == 225
+    assert project["reasoning"] == {"effort": "medium"}
+    assert "timeout" not in ticket
+    assert ticket["reasoning"] == {"effort": "low"}

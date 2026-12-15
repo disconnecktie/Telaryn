@@ -110,6 +110,8 @@ class Settings(BaseSettings):
     openai_api_key: str | None = None
     openai_model: str = "gpt-5.5"
     ai_request_timeout_seconds: float = Field(default=45.0, gt=0)
+    project_review_timeout_seconds: float = Field(default=180.0, gt=0, le=3600)
+    project_review_reasoning_effort: Literal["none", "low", "medium", "high", "xhigh"] = "high"
     project_review_worker_poll_seconds: float = Field(default=1.0, gt=0, le=30)
     project_review_running_lease_seconds: float = Field(default=180.0, gt=45, le=3600)
     ai_review_max_output_tokens: int = Field(default=3500, ge=1000)
@@ -117,6 +119,11 @@ class Settings(BaseSettings):
     ai_review_reasoning_effort: Literal[
         "none", "low", "medium", "high", "xhigh"
     ] = "low"
+
+    @property
+    def effective_project_review_lease_seconds(self) -> float:
+        # Leave time to validate and persist the response before another worker reclaims it.
+        return max(self.project_review_running_lease_seconds, self.project_review_timeout_seconds + 30)
 
     model_config = SettingsConfigDict(
         env_file=".env",

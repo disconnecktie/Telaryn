@@ -240,6 +240,8 @@ class OpenAIProvider(AIProvider):
         max_output_tokens: int,
         reasoning_effort: str,
         project_review_max_output_tokens: int = 16000,
+        project_review_timeout_seconds: float | None = None,
+        project_review_reasoning_effort: str | None = None,
     ):
         # Disable SDK retries so Telaryn's configured deadline remains meaningful.
         self.client = OpenAI(
@@ -251,6 +253,8 @@ class OpenAIProvider(AIProvider):
         self._max_output_tokens = max_output_tokens
         self._project_review_max_output_tokens = project_review_max_output_tokens
         self._reasoning_effort = reasoning_effort
+        self._project_review_timeout = project_review_timeout_seconds or timeout_seconds
+        self._project_review_effort = project_review_reasoning_effort or reasoning_effort
 
     @property
     def name(self) -> str:
@@ -366,7 +370,8 @@ class OpenAIProvider(AIProvider):
                 store=False,
                 instructions=PROJECT_REVIEW_INSTRUCTIONS,
                 input=snapshot.model_dump_json(),
-                reasoning={"effort": self._reasoning_effort},
+                reasoning={"effort": self._project_review_effort},
+                timeout=self._project_review_timeout,
                 max_output_tokens=self._project_review_max_output_tokens,
                 text={
                     "verbosity": "low",
