@@ -64,7 +64,8 @@ def _reference(value, pattern):
     return value
 
 
-def _guarded_tickets(db, *, token, binding, include_archived, columns):
+def guarded_mcp_ticket_statement(db, *, token, binding, include_archived, columns):
+    """Shared internal ticket selection boundary for scalar and child reads."""
     principal = verify_mcp_grant(db, token=token, binding=binding, required_scope=TICKET_READ)
     if type(include_archived) is not bool:
         raise MCPTicketInputError("Invalid archive filter.")
@@ -109,7 +110,7 @@ def list_mcp_tickets(
     An inaccessible project filter yields an empty page, not an existence
     oracle. Cursor is a sort boundary, not a credential or record lookup.
     """
-    query = _guarded_tickets(db, token=token, binding=binding,
+    query = guarded_mcp_ticket_statement(db, token=token, binding=binding,
                              include_archived=include_archived, columns=_SUMMARY_COLUMNS)
     if type(limit) is not int or not 1 <= limit <= MAX_PAGE_SIZE:
         raise MCPTicketInputError("Invalid page size.")
@@ -135,7 +136,7 @@ def get_mcp_ticket(
     columns = _SUMMARY_COLUMNS + (
         func.substr(Ticket.description, 1, MAX_CONTEXT_CHARS + 1).label("description"),
     )
-    query = _guarded_tickets(db, token=token, binding=binding,
+    query = guarded_mcp_ticket_statement(db, token=token, binding=binding,
                              include_archived=include_archived, columns=columns)
     row = db.execute(query.where(
         Ticket.public_id == _reference(public_reference, TICKET_REFERENCE),
