@@ -401,6 +401,91 @@ def verify_mcp_project_reads() -> None:
             raise RuntimeError("Revoked credential returned MCP project data.")
 
 
+def verify_mcp_ticket_reads() -> None:
+    """Verify scalar ticket reads, filters and inherited privacy on PostgreSQL."""
+    from app.services.mcp_authorization import MCPAccessDenied, TICKET_READ
+    from app.services.mcp_grants import MCPBinding, issue_mcp_grant, revoke_mcp_grant
+    from app.services.mcp_ticket_reads import (
+        list_mcp_tickets, get_mcp_ticket, MCPTicketNotFound,
+    )
+    from app.models.ticket import TicketStatus
+    from app.core.time import utc_now
+
+    email = create_verification_identity(secrets.token_urlsafe(24))
+    binding = MCPBinding("https://auth.example.test/", "postgres-ticket-read-test",
+                         "https://mcp.example.test/mcp")
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        alpha = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        bravo = Workspace(name="Other ticket verification workspace", created_by_user_id=user.id)
+        db.add(bravo)
+        db.flush()
+        db.add(WorkspaceMembership(user_id=user.id, workspace_id=bravo.id, role="owner"))
+        db.flush()
+        parent = Project(workspace_id=alpha.id, name="Visible ticket parent")
+        private = Project(workspace_id=alpha.id, name="Private ticket parent", ai_context_enabled=False)
+        foreign = Project(workspace_id=bravo.id, name="Foreign ticket parent")
+        archived = Project(workspace_id=alpha.id, name="Archived ticket parent",
+                           archived_at=utc_now())
+        db.add_all([parent, private, foreign, archived])
+        db.flush()
+        visible = Ticket(workspace_id=alpha.id, project_id=parent.id, title="Visible ticket",
+                         description="x" * 2500, status=TicketStatus.DONE)
+        unassigned = Ticket(workspace_id=alpha.id, title="Unassigned ticket")
+        archive_ticket = Ticket(workspace_id=alpha.id, project_id=archived.id, title="Archived ticket")
+        hidden = [
+            Ticket(workspace_id=alpha.id, project_id=parent.id, title="Private ticket",
+                   ai_context_enabled=False),
+            Ticket(workspace_id=alpha.id, project_id=private.id, title="Private parent ticket"),
+            Ticket(workspace_id=bravo.id, project_id=foreign.id, title="Foreign ticket"),
+            Ticket(workspace_id=alpha.id, project_id=foreign.id, title="Inconsistent parent"),
+        ]
+        db.add_all([visible, unassigned, archive_ticket, *hidden])
+        db.flush()
+        visible_ref, unassigned_ref, archived_ref, parent_ref = (
+            visible.public_id, unassigned.public_id, archive_ticket.public_id, parent.public_id,
+        )
+        hidden_refs = [ticket.public_id for ticket in hidden]
+        _, token = issue_mcp_grant(db, user_id=user.id, workspace_id=alpha.id,
+                                  scopes=frozenset({TICKET_READ}), binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        page = list_mcp_tickets(db, token=token, binding=binding, limit=1)
+        require(len(page.tickets) == 1 and page.next_cursor is not None,
+                "MCP ticket first page was not bounded.")
+        next_page = list_mcp_tickets(db, token=token, binding=binding,
+                                     cursor=page.next_cursor, limit=1)
+        require({item.public_reference for item in (*page.tickets, *next_page.tickets)}
+                == {visible_ref, unassigned_ref} and next_page.next_cursor is None,
+                "MCP ticket pagination disclosed hidden work.")
+        filtered = list_mcp_tickets(db, token=token, binding=binding,
+                                    project_reference=parent_ref, status="done")
+        require([item.public_reference for item in filtered.tickets] == [visible_ref],
+                "MCP ticket filters did not preserve privacy.")
+        detail = get_mcp_ticket(db, token=token, binding=binding, public_reference=visible_ref)
+        require(detail.description == "x" * 2000 and detail.truncated_fields == ("description",),
+                "MCP ticket context was not bounded.")
+        require(get_mcp_ticket(db, token=token, binding=binding, public_reference=archived_ref,
+                               include_archived=True).project_archived,
+                "MCP ticket archive opt-in failed.")
+        for reference in (*hidden_refs, archived_ref):
+            try:
+                get_mcp_ticket(db, token=token, binding=binding, public_reference=reference)
+            except MCPTicketNotFound:
+                pass
+            else:
+                raise RuntimeError("MCP ticket detail disclosed hidden work.")
+        revoke_mcp_grant(db, token=token, binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        try:
+            list_mcp_tickets(db, token=token, binding=binding)
+        except MCPAccessDenied:
+            pass
+        else:
+            raise RuntimeError("Revoked credential returned MCP ticket data.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -411,6 +496,7 @@ def main() -> None:
     verify_mcp_code_exchange(email)
     verify_mcp_maintenance(email)
     verify_mcp_project_reads()
+    verify_mcp_ticket_reads()
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}
