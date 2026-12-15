@@ -588,6 +588,78 @@ def verify_mcp_ticket_reads() -> None:
                     pass
                 else:
                     raise RuntimeError("MCP history disclosed hidden work.")
+        # Exercise a page boundary within a large tie group and across timestamps
+        # in the migrated PostgreSQL database, not just the SQLite unit suite.
+        from datetime import timedelta
+        from sqlalchemy import event
+        older_stamp = history_stamp - timedelta(days=1)
+        newer_stamp = history_stamp + timedelta(days=1)
+        ticket_id = db.scalar(select(Ticket.id).where(Ticket.public_id == unassigned_ref))
+        for number in range(60):
+            stamp = history_stamp if number < 55 else newer_stamp
+            db.add_all([
+                TicketUpdateEntry(ticket_id=ticket_id, content=f"Bounded note {number}", created_at=stamp),
+                TicketStatusEvent(ticket_id=ticket_id, from_status="ready", to_status="done", created_at=stamp),
+                TicketActivityEvent(ticket_id=ticket_id, event_type="ticket_created", created_at=stamp),
+            ])
+        db.add_all([
+            TicketUpdateEntry(ticket_id=ticket_id, content="Older note", created_at=older_stamp),
+            TicketStatusEvent(ticket_id=ticket_id, from_status="ready", to_status="done", created_at=older_stamp),
+            TicketActivityEvent(ticket_id=ticket_id, event_type="ticket_created", created_at=older_stamp),
+        ])
+        db.commit()
+        for listing in (list_mcp_ticket_updates, list_mcp_ticket_status_history,
+                        list_mcp_ticket_activity_history):
+            args = dict(token=token, binding=binding, ticket_reference=unassigned_ref)
+            cursor = None
+            seen = []
+            for _ in range(10):
+                captured = []
+                connection = db.connection()
+
+                def capture(_conn, _cursor, statement, parameters, _context, _executemany):
+                    if "ranked_history" in statement and "history_page" in statement:
+                        captured.append((statement, parameters))
+
+                event.listen(connection, "before_cursor_execute", capture)
+                try:
+                    page = listing(db, **args, limit=7, cursor=cursor)
+                finally:
+                    event.remove(connection, "before_cursor_execute", capture)
+                require(len(captured) == 1, "Expected one guarded history query.")
+                statement, parameters = captured[0]
+                plan = connection.exec_driver_sql(
+                    "EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters,
+                ).scalar_one()
+                if isinstance(plan, str):
+                    import json
+                    plan = json.loads(plan)
+
+                def nodes(node):
+                    yield node
+                    for child in node.get("Plans", []):
+                        yield from nodes(child)
+
+                windows = [node for node in nodes(plan[0]["Plan"])
+                           if node["Node Type"] == "WindowAgg"]
+                require(bool(windows), "Missing history window node.")
+                for window in windows:
+                    require(bool(window.get("Plans")) and
+                            all(child["Actual Rows"] <= 8 for child in window["Plans"]),
+                            "History window consumed more than one bounded page.")
+                seen.extend(page.items)
+                if page.next_cursor is None:
+                    break
+                cursor = page.next_cursor
+            else:
+                raise RuntimeError("PostgreSQL history pagination did not terminate.")
+            require([item.created_at for item in seen] ==
+                    [newer_stamp] * 5 + [history_stamp] * 55 + [older_stamp],
+                    "PostgreSQL history pagination lost or duplicated a timestamp group.")
+            if listing is list_mcp_ticket_updates:
+                require([item.content for item in seen] ==
+                        [f"Bounded note {number}" for number in reversed(range(60))] + ["Older note"],
+                        "PostgreSQL history pagination lost or duplicated a note.")
         revoke_mcp_grant(db, token=token, binding=binding)
         db.commit()
     with SessionLocal() as db:
