@@ -660,23 +660,24 @@ function GuidedWorkIntake({
   }
 
   return (
-    <section {...sectionProps} className={`my-work-guided-intake is-expanded${prominent ? " is-prominent" : ""}`}>
+    <section {...sectionProps} className={`my-work-guided-intake is-expanded${proposal ? " has-proposal" : ""}${prominent ? " is-prominent" : ""}`}>
       <div className="my-work-guided-intake-heading">
         <div>
           <p className="eyebrow">CAPTURE WORK</p>
-          <h2>Something new landed?</h2>
-          <p>
-            Let Telaryn shape how it fits your existing work by comparing eligible Projects and Tickets before proposing what to do.
+          <h2>{proposal ? "Review proposal" : "Something new landed?"}</h2>
+          <p aria-live="polite">
+            {proposal
+              ? submitting || error ? "Showing the previous proposal." : "Work Intake complete. Review your proposal."
+              : "Let Telaryn shape how it fits your existing work by comparing eligible Projects and Tickets before proposing what to do."}
           </p>
+          {submitting && pollDelayed && <p role="status">Unable to check progress. Reconnecting…</p>}
         </div>
         <button type="button" className="text-button" onClick={() => setExpanded(false)}>
           Collapse
         </button>
       </div>
-      {submitting && pollDelayed && <p role="status">Unable to check progress. Reconnecting…</p>}
       {proposal ? (
         <>
-          <p aria-live="polite">{submitting || error ? "Showing the previous proposal." : "Work Intake complete. Review your proposal."}</p>
           <WorkIntakeProposal
             reviewStartedAt={reviewStartedAt}
             proposal={proposal}

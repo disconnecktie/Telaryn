@@ -1114,6 +1114,11 @@ html[data-theme] .my-work-current-focus .my-work-focus-undo {
   padding: 22px;
 }
 
+.my-work-guided-intake.is-expanded.has-proposal {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+
 .my-work-guided-intake > *,
 .my-work-guided-intake form,
 .my-work-guided-intake-heading,

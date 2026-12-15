@@ -176,6 +176,9 @@ describe("MyWorkView", () => {
       { signal: expect.any(AbortSignal) },
     );
     expect(await screen.findByText("Add document intake as one bounded Ticket.")).toBeInTheDocument();
+    const intake = screen.getByText("Work Intake complete. Review your proposal.").closest("section");
+    expect(intake).toHaveClass("is-expanded", "has-proposal");
+    expect(intake.querySelector(".my-work-guided-intake-heading")).toHaveTextContent("Work Intake complete");
     expect(viewProps.onContinueGuidedIntake).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole("button", { name: "Collapse" }));
