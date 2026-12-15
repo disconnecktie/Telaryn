@@ -12,7 +12,7 @@ from hashlib import sha256
 import re
 import secrets
 
-from sqlalchemy import select, update
+from sqlalchemy import exists, select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import utc_now
@@ -20,6 +20,8 @@ from app.models.mcp_grant import MCPGrant
 from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
 from app.models.mcp_consent import MCPConsent
 from app.models.user import User
+from app.models.workspace import Workspace
+from app.models.workspace_membership import WorkspaceMembership
 from app.services.mcp_authorization import (
     MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
 )
@@ -159,6 +161,27 @@ def live_mcp_grant_filters(*, token: str, binding: MCPBinding, now):
         MCPGrant.issued_at <= now,
         MCPGrant.expires_at > now,
     )
+
+
+def live_mcp_read_predicate(*, token: str, binding: MCPBinding, principal: MCPReadPrincipal):
+    """Recheck the verified credential and membership in the scalar data query.
+
+    Use only a principal freshly returned by verify_mcp_grant. This is an
+    additional statement-time guard, not a substitute for verification.
+    """
+    return exists(select(MCPGrant.id).join(
+        User, User.id == MCPGrant.user_id,
+    ).join(WorkspaceMembership,
+        (WorkspaceMembership.user_id == MCPGrant.user_id)
+        & (WorkspaceMembership.workspace_id == MCPGrant.workspace_id),
+    ).join(Workspace, Workspace.id == MCPGrant.workspace_id).where(
+        *live_mcp_grant_filters(token=token, binding=binding, now=utc_now()),
+        MCPGrant.user_id == principal.user_id,
+        MCPGrant.workspace_id == principal.workspace_id,
+        MCPGrant.scopes == " ".join(sorted(principal.scopes)),
+        WorkspaceMembership.role == principal.role,
+        User.account_status == "active",
+    ))
 
 
 def verify_mcp_grant(
