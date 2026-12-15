@@ -114,26 +114,42 @@ def _history_rows(db, *, token, binding, ticket_reference, include_archived,
         raise MCPTicketInputError("Invalid page size.")
     boundary = _parse_cursor(cursor, ticket_reference, kind) if cursor is not None else None
     parent = parent_query.where(Ticket.public_id == ticket_reference).cte("eligible_ticket")
-    # Immutable ID is only an internal deterministic tie breaker. The cursor
-    # carries the timestamp and ordinal within that timestamp, never the ID.
-    history = select(
-        model.created_at.label("created_at"), model.imported.label("imported"),
-        func.row_number().over(partition_by=model.created_at, order_by=model.id.desc()).label("position"),
-        *columns,
+    # Resolve only the cursor's timestamp group to an internal ID boundary.
+    # A missing ordinal means that group is exhausted. IDs never leave SQL.
+    # The cursor remains compatible with existing timestamp/ordinal cursors.
+    candidates = select(
+        model.id.label("internal_id"), model.created_at.label("created_at"),
+        model.imported.label("imported"), *columns,
     ).select_from(model).join(parent, model.ticket_id == parent.c.ticket_id)
     if boundary is not None:
-        history = history.where(model.created_at <= boundary[0])
-    ranked = history.cte("ranked_history")
-    match = ranked.c.position.is_not(None)
-    if boundary is not None:
         timestamp, position = boundary
-        match = and_(match, or_(ranked.c.created_at < timestamp,
-                               and_(ranked.c.created_at == timestamp, ranked.c.position > position)))
-    # Both parent eligibility and the bounded projection are in one statement.
-    # Authorized empty/exhausted history returns one null row; hidden parent none.
-    rows = db.execute(select(*ranked.c).select_from(parent).outerjoin(ranked, match)
-                      .order_by(ranked.c.created_at.desc(), ranked.c.position)
-                      .limit(limit + 1)).all()
+        boundary_id = (
+            select(model.id).select_from(model).join(parent, model.ticket_id == parent.c.ticket_id)
+            .where(model.created_at == timestamp)
+            .order_by(model.id.desc()).offset(position - 1).limit(1)
+            .correlate(None).scalar_subquery()
+        )
+        candidates = candidates.where(or_(
+            model.created_at < timestamp,
+            and_(model.created_at == timestamp, model.id < boundary_id),
+        ))
+
+    # Limit the input to the window function, not merely the returned rows.
+    # An ordinal needs an adjustment only for the cursor's timestamp group.
+    page = candidates.order_by(model.created_at.desc(), model.id.desc()).limit(limit + 1).cte("history_page")
+    ordinal = func.row_number().over(
+        partition_by=page.c.created_at, order_by=page.c.internal_id.desc(),
+    )
+    if boundary is not None:
+        ordinal = ordinal + case((page.c.created_at == timestamp, position), else_=0)
+    ranked = select(
+        *(column for column in page.c if column.key != "internal_id"),
+        ordinal.label("position"),
+    ).cte("ranked_history")
+    # One statement still distinguishes authorized empty pages from hidden parents.
+    rows = db.execute(select(*ranked.c).select_from(parent)
+                      .outerjoin(ranked, ranked.c.position.is_not(None))
+                      .order_by(ranked.c.created_at.desc(), ranked.c.position)).all()
     if not rows:
         raise MCPTicketNotFound("Ticket not found.")
     return [row for row in rows if row.position is not None]

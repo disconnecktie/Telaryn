@@ -254,3 +254,48 @@ def test_same_statement_rechecks_after_verification(store, kind, monkeypatch, ch
         with pytest.raises(tickets.MCPTicketNotFound):
             listing(db, token, kind)
         db.rollback()
+
+
+def test_pages_span_timestamp_groups_and_missing_boundaries(store, kind):
+    engine, _, token, _, _ = store
+    with Session(engine) as db:
+        ticket_id = db.scalar(select(Ticket.id).where(Ticket.public_id == REFS["A"]))
+        # Unequal groups, including a group larger than the maximum page size.
+        for day, count in ((2, 3), (3, 25), (4, 2)):
+            for number in range(count):
+                add_history(db, ticket_id, STAMP + timedelta(days=day), variant=number + 10)
+        db.commit()
+
+        # Independent reference order from the authorized ticket's source rows.
+        model = {"updates": TicketUpdateEntry, "status": TicketStatusEvent,
+                 "activity": TicketActivityEvent}[kind]
+        expected = db.scalars(select(model).where(model.ticket_id == ticket_id)
+                              .order_by(model.created_at.desc(), model.id.desc())).all()
+        for size in (1, 7, 20):
+            cursor = None
+            seen = []
+            for _ in range(len(expected) + 1):
+                page = listing(db, token, kind, limit=size, cursor=cursor)
+                seen.extend(page.items)
+                if page.next_cursor is None:
+                    break
+                assert len(page.items) == size
+                assert page.next_cursor != cursor
+                cursor = page.next_cursor
+            else:
+                pytest.fail("History pagination did not terminate.")
+            assert [item.created_at for item in seen] == [row.created_at for row in expected]
+            if kind == "updates":
+                assert [item.content for item in seen] == [row.content[:2000] for row in expected]
+            # All page sizes must expose the same ordered projection.
+            if size == 1:
+                reference = seen
+            else:
+                assert seen == reference
+
+        for stamp, ordinal in ((STAMP + timedelta(days=3), 26),
+                               (STAMP + timedelta(days=1), 1),
+                               (STAMP + timedelta(days=3), reads.MAX_TIE_POSITION)):
+            cursor = reads._cursor(REFS["A"], kind, stamp, ordinal)
+            page = listing(db, token, kind, limit=20, cursor=cursor)
+            assert list(page.items) == [item for item in reference if item.created_at < stamp][:20]
