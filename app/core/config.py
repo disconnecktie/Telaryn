@@ -95,6 +95,8 @@ class Settings(BaseSettings):
 
     # Development-only MCP HTTP integration fixture. Never enable on a deployed host.
     mcp_oauth_dev_enabled: bool = False
+    # Separate, default-off resource transport; startup and request gates both apply.
+    mcp_transport_dev_enabled: bool = False
     mcp_oauth_issuer: str = ""
     mcp_oauth_client_id: str = ""
     mcp_oauth_redirect_uri: str = ""
