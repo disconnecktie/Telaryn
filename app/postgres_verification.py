@@ -687,6 +687,55 @@ def verify_mcp_ticket_reads() -> None:
 
 
 
+
+def verify_mcp_tool_audit() -> None:
+    """Verify durable, metadata-only tool attribution on migrated PostgreSQL."""
+    from app.models.mcp_grant import MCPGrant
+    from app.models.mcp_security_event import MCPSecurityEvent
+    from app.services.mcp_authorization import PROJECT_READ
+    from app.services.mcp_grants import (
+        MCPBinding, issue_mcp_grant, revoke_mcp_grant, verify_mcp_transport_attribution,
+    )
+    from app.services.mcp_security_audit import (
+        ActorKind, SecurityEvent, ReadToolName, ReadToolOutcome, record_mcp_security_event,
+    )
+    email = create_verification_identity(secrets.token_urlsafe(24))
+    binding = MCPBinding("https://auth.example.test/", "postgres-tool-audit",
+                         "https://mcp.example.test/mcp")
+    with SessionLocal() as db:
+        user = db.scalar(select(User).where(User.email == email))
+        workspace = db.scalar(select(Workspace).where(Workspace.created_by_user_id == user.id))
+        grant, token = issue_mcp_grant(db, user_id=user.id, workspace_id=workspace.id,
+                                     scopes=frozenset({PROJECT_READ}), binding=binding)
+        expected = (user.id, workspace.id, grant.id)
+        db.commit()
+    with SessionLocal() as db:
+        principal, grant_id = verify_mcp_transport_attribution(db, token=token, binding=binding)
+        require((principal.user_id, principal.workspace_id, grant_id) == expected,
+                "Transport audit attribution mismatch.")
+    with SessionLocal() as db:
+        revoke_mcp_grant(db, token=token, binding=binding)
+        db.commit()
+    with SessionLocal() as db:
+        record_mcp_security_event(
+            db, event=SecurityEvent.READ_TOOL, actor_kind=ActorKind.PUBLIC_CLIENT,
+            subject_user_id=principal.user_id, workspace_id=principal.workspace_id,
+            grant_id=grant_id, client_id=binding.client_id,
+            tool_name=ReadToolName.LIST_PROJECTS, tool_outcome=ReadToolOutcome.ACCESS_DENIED,
+        )
+        db.commit()
+    with SessionLocal() as db:
+        row = db.scalar(select(MCPSecurityEvent).where(
+            MCPSecurityEvent.grant_id == grant_id, MCPSecurityEvent.event == "read_tool"))
+        require(row is not None and (row.subject_user_id, row.workspace_id, row.grant_id) == expected,
+                "Durable tool attribution mismatch.")
+        require(row.tool_name == "telaryn_list_projects" and row.tool_outcome == "access_denied"
+                and row.client_id == binding.client_id and row.actor_user_id is None,
+                "Durable tool classification mismatch.")
+        require(db.get(MCPGrant, grant_id).revoked_at is not None,
+                "Audit unexpectedly changed credential revocation.")
+
+
 def main() -> None:
     """Run the authenticated PostgreSQL integration proof for container CI."""
     require(engine.dialect.name == "postgresql", "Verification must use PostgreSQL.")
@@ -698,6 +747,7 @@ def main() -> None:
     verify_mcp_maintenance(email)
     verify_mcp_project_reads()
     verify_mcp_ticket_reads()
+    verify_mcp_tool_audit()
     foreign_project_id = create_foreign_project()
     origin = settings.frontend_origins.split(",", maxsplit=1)[0].strip()
     headers = {"Origin": origin}
