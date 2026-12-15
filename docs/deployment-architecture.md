@@ -1423,3 +1423,42 @@ is 675 based on the previous expected 615; actual execution is required.
 The migrated PostgreSQL verification runner also exercises the history
 streams. No new migration, dependency, route, transport, write capability
 or production activation. Development journal access remains separate.
+
+
+### TKT-137: development-only resource transport
+
+The resource transport is separately default-off (`MCP_TRANSPORT_DEV_ENABLED`),
+requires the existing development OAuth fixture and its canonical HTTPS
+configuration, and must not be enabled on production or a deployed public
+host. It creates a fresh SDK manager per application lifespan; enabling
+after startup requires a restart. Disabling or changing the trusted binding
+closes the request gate. The canonical paths are `/mcp` and
+`/.well-known/oauth-protected-resource/mcp`. The metadata advertises only
+the existing read scopes. No client-selected issuer, workspace, resource,
+session or browser cookie can act as a bearer credential.
+
+This increment pins the POC's official MCP SDK v1.30.0 (MIT, upstream v1
+maintenance line), explicitly checks the SDK resource audience and DNS
+rebinding settings, and delegates stateless JSON protocol exchanges to
+the SDK. A fresh database session validates stored grant and current
+membership on each SDK-authenticated request. Discovery authorization
+does not confer any particular tool scope. Subsequent tools must verify
+their own scope again in a fresh session and retain the guarded data
+statement. No tools, prompts, resources, writes or data access are
+registered yet. The boundary accepts only initialization, ping, empty
+discovery, and initialized notifications, rejects standalone GET streams
+and session termination, and bounds bodies to 16 KiB, concurrent exchanges
+to eight per process, and body reads to ten seconds. The SDK's JSON
+responses are non-cacheable. Invalid input is rejected without reflecting
+validation details. This is not a global rate limiter or a database query
+timeout; those remain exposure gates. No gateway or deployment configuration
+changes are included.
+
+Before any remote activation: verify dependency resolution, license and
+security review (including transitives), actual external client protocol
+compatibility, gateway forwarding and trusted proxy TLS/Host, per-client
+rate limiting, timeouts, OAuth client registration and token lifetime,
+and tool input/output validation and error sanitization. The supported v1
+handshake is a deliberate compatibility baseline, not a claim of support
+for the newer 2026-07-28 protocol; evaluate maintained SDK v2 before
+production. No production rollout is authorized by this increment.
