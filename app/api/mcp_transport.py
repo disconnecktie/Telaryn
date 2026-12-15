@@ -22,11 +22,11 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from app.api.mcp_oauth import _headers, _registration, configured_registration
-from app.api.mcp_read_tools import TelarynReadMCP, TOOL_BY_NAME
+from app.api.mcp_read_tools import AttributedAccessToken, TelarynReadMCP, TOOL_BY_NAME
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
-from app.services.mcp_grants import MCPBinding, TOKEN_PATTERN, verify_mcp_transport_grant
+from app.services.mcp_grants import MCPBinding, TOKEN_PATTERN, verify_mcp_transport_attribution
 
 RESOURCE_PATH = "/mcp"
 METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
@@ -47,11 +47,13 @@ class GrantVerifier:
             return None
         try:
             with SessionLocal() as db:
-                principal = verify_mcp_transport_grant(db, token=token, binding=self.binding)
+                principal, grant_id = verify_mcp_transport_attribution(db, token=token, binding=self.binding)
         except MCPAccessDenied:
             return None
-        return AccessToken(token=token, client_id=self.binding.client_id,
-                           scopes=sorted(principal.scopes), resource=self.binding.resource)
+        return AttributedAccessToken(token=token, client_id=self.binding.client_id,
+                                     scopes=sorted(principal.scopes), resource=self.binding.resource,
+                                     subject_user_id=principal.user_id, workspace_id=principal.workspace_id,
+                                     grant_id=grant_id)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         # No database work on the event loop and no cached identity.
