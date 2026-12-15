@@ -1,7 +1,7 @@
 """Default-off, development-only MCP Streamable HTTP protocol boundary.
 
 The official SDK owns JSON-RPC negotiation and the stateless transport.
-No Telaryn tools, prompts, or resources are registered in this increment.
+Only explicitly registered Telaryn read tools are exposed; no prompts or resources.
 """
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -13,7 +13,6 @@ from fastapi import HTTPException, Request
 from mcp import types
 from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
-from mcp.server.fastmcp import FastMCP
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS
 from pydantic import AnyHttpUrl, ValidationError
@@ -23,6 +22,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
 from app.api.mcp_oauth import _headers, _registration, configured_registration
+from app.api.mcp_read_tools import TelarynReadMCP, TOOL_BY_NAME
 from app.core.config import settings
 from app.db.session import SessionLocal
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
@@ -33,8 +33,8 @@ METADATA_PATH = "/.well-known/oauth-protected-resource/mcp"
 MAX_BODY = 16_384
 MAX_CONCURRENT = 8
 BODY_TIMEOUT_SECONDS = 10
-# Deliberately no tool invocation, resource reads or prompt retrieval yet.
-REQUEST_METHODS = frozenset({"initialize", "ping", "tools/list", "resources/list",
+# No resource reads or prompt retrieval. Only registered read tools are callable.
+REQUEST_METHODS = frozenset({"initialize", "ping", "tools/list", "tools/call", "resources/list",
                              "resources/templates/list", "prompts/list"})
 
 
@@ -81,8 +81,8 @@ async def mcp_transport_lifespan(app):
     except HTTPException:
         yield
         return
-    server = FastMCP(
-        "Telaryn", stateless_http=True, json_response=True, debug=False,
+    server = TelarynReadMCP(
+        "Telaryn", binding=binding, session_factory=SessionLocal, stateless_http=True, json_response=True, debug=False,
         log_level="WARNING", max_request_body_size=MAX_BODY,
         token_verifier=GrantVerifier(binding),
         auth=AuthSettings(issuer_url=AnyHttpUrl(binding.issuer),
@@ -147,6 +147,14 @@ def _validate_message(body):
     elif method in REQUEST_METHODS:
         if type(raw.get("id")) not in (int, str):
             raise ValueError("Invalid request identifier.")
+        if method == "tools/call":
+            params = raw.get("params")
+            # Keep unknown names out of the SDK's tool-cache warning logs.
+            # Do not allow task augmentation or arbitrary call parameters.
+            if (type(params) is not dict or set(params) - {"name", "arguments", "_meta"}
+                    or type(params.get("name")) is not str or params["name"] not in TOOL_BY_NAME
+                    or ("arguments" in params and type(params["arguments"]) is not dict)):
+                raise ValueError("Invalid tool call.")
         types.JSONRPCRequest.model_validate(raw)
         types.ClientRequest.model_validate(raw)
     else:
