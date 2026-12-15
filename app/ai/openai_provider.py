@@ -21,7 +21,7 @@ from app.ai.base import (
 from app.ai.context import WorkContext
 from app.ai.provenance import SuggestionBasis
 from app.ai.decomposition import DECOMPOSITION_GUIDANCE, MAX_REVIEW_CHILD_ITEMS
-from app.ai.project_review import MAX_PROJECT_REVIEW_PROPOSALS, ProjectReviewResult
+from app.ai.project_review import ProjectReviewResult
 from app.ai.progress_review import (
     ProgressReviewContext,
     ProgressReviewResult,
@@ -153,15 +153,20 @@ PROJECT_REVIEW_INSTRUCTIONS = (
     "completion, cancellation, archival, deletion, project moves, or automatic merging. "
     "Allowed proposal types are create_ticket, edit_ticket, change_ticket_priority, "
     "add_acceptance_criteria, add_subtasks, update_project_context, and recommend_current_focus. "
-    "Project context changes require clear material evidence. Return at most three findings, "
-    "three risks, five guidance items, and one focus recommendation. "
-    f"Return up to {MAX_PROJECT_REVIEW_PROPOSALS} proposals as a defensive ceiling, not a quota. "
-    "Review all active tickets with detail and the project requirements before selecting proposals. "
-    "Cover material gaps across tickets, including missing criteria AND missing subtasks where appropriate. "
-    "Group related child items by ticket and proposal type; do not duplicate existing work. "
-    "Respect explicit release scope and distinguish deferred work from current requirements. "
-    "If the ceiling prevents full coverage, state that the review is partial and identify remaining gaps in the summary. "
-    "Return zero proposals when no material changes are warranted. "
+    "Project context changes require clear material evidence. Each schema limit is a ceiling, not a quota. "
+    "Reconcile each material requirement with existing work, proposed work, explicit deferrals or "
+    "unresolved information gaps. Respect release scope. Review all active tickets with detail before "
+    "proposing work. Prefer filling gaps in existing tickets over creating overlapping deliverables. "
+    "Group additions by ticket and proposal type. Return zero proposals if no material change is warranted. "
+    "Derive ticket boundaries from independently verifiable deliverables, dependencies and complexity. "
+    "Keep tightly coupled steps together. Assess each proposed ticket independently. For new implementation "
+    "tickets, include a self-contained description of scope and intended outcome, measurable acceptance "
+    "criteria and the actionable steps needed to execute the work. Identify unknowns instead of inventing details. "
+    "Derive criteria from distinct observable outcomes and subtasks separately from the actions needed. "
+    "A single action may need zero subtasks. Do not restate criteria as tasks, pad lists, duplicate "
+    "paraphrased work, or force counts to match or differ within or across tickets. "
+    "Check coverage before returning. Report material unresolved gaps in the summary. If any limit prevents "
+    "full coverage, preserve coherent deliverables, mark the review partial and identify remaining scope. "
     "Classify claims as supported, inferred, or recommended and significance as necessary or important. "
     "Every supported or inferred item must cite evidence that exists in the supplied snapshot. Use only exact "
     "snapshot IDs: project_field uses the Project ID and one of name, description, purpose, why_it_matters, "
@@ -180,7 +185,6 @@ PROJECT_REVIEW_INSTRUCTIONS = (
     "For new and added subtasks use objects with title and description (null only when no detail is needed). "
     "Do not return legacy title-only strings for new suggestions. "
     "It is valid—and preferred when appropriate—to report no material concerns or findings without changes. "
-    + DECOMPOSITION_GUIDANCE
 )
 
 

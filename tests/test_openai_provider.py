@@ -276,3 +276,67 @@ def test_project_review_accepts_more_than_five_proposals_and_uses_own_budget(mon
     monkeypatch.setattr(provider.client.responses, "create", lambda **kwargs: SimpleNamespace(status="incomplete", output_text="{}"))
     with pytest.raises(AIProviderIncompleteReviewError):
         provider.review_project(snapshot)
+
+
+def test_project_review_decomposes_deliverables_without_ticket_prompt_anchors():
+    instructions = openai_provider.PROJECT_REVIEW_INSTRUCTIONS
+    assert "Assess each proposed ticket independently" in instructions
+    assert "distinct observable outcomes" in instructions
+    assert "zero subtasks" in instructions
+    assert "force counts to match or differ" in instructions
+    assert "explicit deferrals" in instructions
+    assert "mark the review partial" in instructions
+    assert "five" not in instructions.lower()
+    assert openai_provider.DECOMPOSITION_GUIDANCE not in instructions
+
+
+def test_project_review_preserves_independent_child_counts(monkeypatch):
+    from types import SimpleNamespace
+
+    import pytest
+    from app.ai.base import AIProviderInvalidResponseError
+    from app.ai.decomposition import MAX_REVIEW_CHILD_ITEMS
+
+    monkeypatch.setattr(openai_provider, "OpenAI", _FakeOpenAI)
+    provider = openai_provider.OpenAIProvider("test-key", "test-model", 45, 3500, "low")
+    counts = [(1, 0), (2, 4), (7, 3), (3, 9), (5, 5), (MAX_REVIEW_CHILD_ITEMS, 1)]
+    proposals = []
+    for index, (criteria, steps) in enumerate(counts):
+        proposals.append({
+            "proposal_type": "create_ticket", "summary": f"Deliverable {index}",
+            "basis": "recommended", "significance": "important",
+            "evidence": [{"source_type": "project_field", "source_id": 1,
+                          "field_name": "purpose", "summary": "Project scope"}],
+            "target_project_id": 1, "target_ticket_id": None,
+            "proposed_changes": {
+                "title": f"Deliverable {index}", "description": "Scoped work",
+                "priority": None, "ticket_type": "development",
+                "acceptance_criteria": [f"Outcome {i}" for i in range(criteria)],
+                "subtasks": [{"title": f"Step {i}", "description": None} for i in range(steps)],
+                "project_description": None, "project_purpose": None,
+                "project_why_it_matters": None, "project_target_date": None,
+            },
+        })
+    payload = {"outcome": "changes_proposed", "summary": "Review", "findings": [],
+               "risks": [], "planning_guidance": [], "proposals": proposals,
+               "recommended_focus": None}
+    calls = []
+
+    def create(**kwargs):
+        calls.append(kwargs)
+        return SimpleNamespace(status="completed", output_text=json.dumps(payload))
+
+    monkeypatch.setattr(provider.client.responses, "create", create)
+    snapshot = SimpleNamespace(model_dump_json=lambda: "{}")
+    result = provider.review_project(snapshot)
+    assert len(calls) == 1
+    assert calls[0]["instructions"] == openai_provider.PROJECT_REVIEW_INSTRUCTIONS
+    changes = [item.proposed_changes for item in result.proposals]
+    assert [(len(c.acceptance_criteria), len(c.subtasks)) for c in changes] == counts
+
+    first = proposals[0]["proposed_changes"]
+    for field, value in (("acceptance_criteria", "Outcome"), ("subtasks", {"title": "Step", "description": None})):
+        with monkeypatch.context() as patch:
+            patch.setitem(first, field, [value] * (MAX_REVIEW_CHILD_ITEMS + 1))
+            with pytest.raises(AIProviderInvalidResponseError):
+                provider.review_project(snapshot)
