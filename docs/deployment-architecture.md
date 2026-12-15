@@ -1462,3 +1462,50 @@ and tool input/output validation and error sanitization. The supported v1
 handshake is a deliberate compatibility baseline, not a claim of support
 for the newer 2026-07-28 protocol; evaluate maintained SDK v2 before
 production. No production rollout is authorized by this increment.
+
+
+### TKT-137: read-only MCP tool registration
+
+PR #64 merged at `5d2ec91274a39eb40e9816220374001ddd28bd4d`.
+Owner-reported local regression: 701 passing tests. Pre-merge CI and
+owner-reported post-merge checks passed.
+
+The development-only transport now advertises exactly eleven read
+adapters. The project grant exposes `telaryn_list_projects` and
+`telaryn_get_project`. The ticket grant exposes list/get tickets,
+list/get acceptance criteria, list/get subtasks, and the three
+ticket progress/status/activity streams. Both scopes together expose
+all eleven. The SDK discovery cache is not an authority for dispatch:
+the authenticated request context must match the configured binding
+and the required scope; the selected service independently verifies
+the live grant and uses its existing guarded data query in a fresh
+database session. The database session is closed before serialization
+and never selected by client arguments.
+
+Input schemas are strict, forbid additional properties, and preserve
+existing pagination, reference and archive semantics. The adapter
+rejects unknown tool names before SDK cache lookup, rejects task
+augmentation, and does not expose arbitrary parameters, database
+identifiers, or credentials. Structured results and compatibility
+text are serialized only from the explicit service response models.
+User-authored content remains untrusted data. Tool failures are
+generic invalid-argument, unavailable/permission, not-found, or
+execution-failure messages; raw exceptions, SQL, arguments and
+credential values are not logged or returned. Diagnostic events for
+authorized-scope dispatch record the allowlisted operation and
+categorical outcome only; durable subject-attributed tool auditing
+remains an external activation gate.
+
+Thirty-seven expected additional HTTP-level regression cases exercise
+all adapters, advertised output schemas, strict inputs, scope-specific
+discovery, SDK cache isolation, cross-workspace and private-resource
+denials, archive and cursor behavior, revocation between transport
+authentication and service invocation, and sanitized unexpected errors.
+Expected total is 738; execution remains required. Existing PostgreSQL
+service verification remains in CI. No new dependencies, migrations,
+write tools, prompts, resources, gateway changes, refresh flow or
+production activation. The public engineering journal is editorial
+content and intentionally excluded; project summaries can be composed
+by clients from these bounded reads without a separate aggregate tool.
+External OAuth/client compatibility, dependency security review, rate
+limits, timeouts and deployment approval remain outstanding.
