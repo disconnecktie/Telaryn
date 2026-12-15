@@ -1285,7 +1285,11 @@ changes. Include a test changing grant state between initial
 verification and data selection. Disposable PostgreSQL proof
 checks privacy, bounded detail, and credential revocation.
 No new migration, runtime dependency, external transport,
-production activation, or deployment. Local and CI execution
-pending. Ticket reads, child records, filtered aggregates,
+production activation, or deployment. Owner-reported full backend regression at implementation head
+`7009a292722779f9592e16f55e3a6e624ffcbe4c`: 534 tests passed.
+Separate local browser output, warnings and timings were not supplied.
+Exact-head CI passed: Telaryn Private History Secret Audit (49422977193); Telaryn Source Review CI (49422977300).
+Refresh exact-head CI for this documentation-only commit.
+Ticket reads, child records, filtered aggregates,
 transport-level input schemas, tool audit attribution and
 end-to-end external compatibility remain separate increments.
