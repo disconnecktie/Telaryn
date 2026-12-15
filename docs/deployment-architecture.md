@@ -1372,3 +1372,54 @@ data statement denies disclosure; an already completed read cannot be
 recalled. No snapshot across pages is promised. No new schema migration,
 dependency, browser route, MCP transport, write capability or production
 activation.
+
+### Phase 3: bounded ticket progress and history reads (PR candidate)
+
+PR #61 merged at `f3f81cad0f9937b39210b4d11be1318262a64f6d`.
+Owner reported all local tests passed; exact count was not supplied.
+Post-merge Source Review CI 49575970599 and Private History Secret
+Audit 49575970606 passed.
+
+Three internal read services expose ticket progress updates, authoritative
+status transitions, and automatic activity metadata as separate streams.
+Each requires a fresh live `tickets:read` grant and reuses the guarded
+ticket statement in the same SQL data query. Current workspace, ticket
+AI eligibility, parent project eligibility, and explicit archive opt-in
+are enforced. Hidden/missing parents share ticket-not-found; eligible
+empty or exhausted history yields an empty page.
+
+Progress notes expose timestamp, imported provenance flag, and content
+bounded to 2,000 characters with explicit truncation. Status transitions
+expose timestamp, imported flag and recognized from/to status only.
+Automatic activity exposes timestamp, imported flag, allowlisted event
+type and allowlisted field name only. Unknown event types become "other";
+unknown fields and statuses become null. Historical JSON snapshots,
+free-text status and activity notes, actor identity, imported author,
+source actor, attachment metadata/content and internal identifiers are
+not exposed. This is deliberately not the browser's deduplicated unified
+timeline; sources may represent the same action and should not be
+counted as unique actions. Historical free-text progress notes remain
+user-authored context governed by current ticket visibility, not a
+guarantee of historical privacy or secret detection. No historical
+relationship reconstruction or content-level redaction is claimed.
+
+Newest-first pages default to 10 and cap at 20. Cursors carry the ticket
+public reference, stream kind, UTC timestamp and within-timestamp ordinal.
+Internal IDs are used only as deterministic descending tie breakers,
+never returned. Cursor boundaries are validated and authorization is
+reapplied every time; cursors are not access credentials. Newer timestamp
+appends do not shift older cursor pages. Inserts/removals at an identical
+timestamp or backdated imports may affect subsequent pages; no immutable
+snapshot is promised. Window ranking may scan eligible history for the
+requested ticket; evaluate query plans and latency before external
+transport activation. Statement-time authorization does not recall
+previously returned data.
+
+Sixty expected additional SQLite test cases cover projection/redaction,
+unknown imported values, tied timestamps, newer appends, empty history,
+scope and membership changes, inherited privacy, cursor validation and
+simulated revocation before the data statement. Expected full regression
+is 675 based on the previous expected 615; actual execution is required.
+The migrated PostgreSQL verification runner also exercises the history
+streams. No new migration, dependency, route, transport, write capability
+or production activation. Development journal access remains separate.
