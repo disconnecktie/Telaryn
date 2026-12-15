@@ -657,3 +657,20 @@ def test_database_timeout_is_sanitized_and_audited(work, monkeypatch, code, capl
     assert MARKER not in caplog.text
     row, = read_audits(engine)
     assert row.tool_outcome == "timeout"
+
+
+def test_credential_lookup_outage_is_retryable(fixture, monkeypatch, caplog):
+    from sqlalchemy.exc import TimeoutError as PoolTimeoutError
+
+    client, engine, projects, _, _ = fixture
+
+    def fail(*args, **kwargs):
+        raise PoolTimeoutError(MARKER)
+
+    monkeypatch.setattr(transport, "verify_mcp_transport_attribution", fail)
+    response = post(client, projects)
+    assert response.status_code == 503
+    assert response.headers["retry-after"] == "2"
+    assert response.headers["cache-control"] == "no-store"
+    assert MARKER not in response.text and MARKER not in caplog.text
+    assert not read_audits(engine)
