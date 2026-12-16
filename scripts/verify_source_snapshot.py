@@ -20,6 +20,7 @@ ALLOWED_ROOT_FILES = {
 }
 ALLOWED_DOCS = {
     "docs/deployment-architecture.md",
+    "docs/mcp-production-pilot.md",
     "docs/operations-overview.md",
     "docs/source-release-checklist.md",
 }

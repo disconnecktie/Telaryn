@@ -12,7 +12,7 @@ from hashlib import sha256
 import re
 import secrets
 
-from sqlalchemy import exists, select, update
+from sqlalchemy import exists, false, select, update
 from sqlalchemy.orm import Session
 
 from app.core.time import utc_now
@@ -23,7 +23,7 @@ from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.mcp_authorization import (
-    MCPAccessDenied, MCPReadPrincipal, require_mcp_read_access,
+    MCPAccessDenied, MCPReadPrincipal, mcp_pilot_allows, require_mcp_read_access,
 )
 
 from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
@@ -169,6 +169,8 @@ def live_mcp_read_predicate(*, token: str, binding: MCPBinding, principal: MCPRe
     Use only a principal freshly returned by verify_mcp_grant. This is an
     additional statement-time guard, not a substitute for verification.
     """
+    if not mcp_pilot_allows(principal.user_id, principal.workspace_id):
+        return false()
     return exists(select(MCPGrant.id).join(
         User, User.id == MCPGrant.user_id,
     ).join(WorkspaceMembership,

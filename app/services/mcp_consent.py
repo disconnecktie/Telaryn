@@ -17,13 +17,14 @@ import secrets
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.time import utc_now
 from app.models.mcp_consent import MCPConsent
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
 from app.services.auth import AuthContext
-from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, ROLE_SCOPES
+from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES, ROLE_SCOPES, mcp_pilot_allows
 from app.services.mcp_codes import (
     CHALLENGE_PATTERN, MCPCodeRegistration, _match_request, _require_live_session,
     issue_mcp_code,
@@ -94,7 +95,8 @@ def _choices(db, user_id, scopes):
         .where(WorkspaceMembership.user_id == user_id)
         .order_by(Workspace.name, Workspace.id))
     return tuple(WorkspaceChoice(row.id, row.name) for row in rows
-                 if scopes <= ROLE_SCOPES.get(row.role, frozenset()))
+                 if scopes <= ROLE_SCOPES.get(row.role, frozenset())
+                 and mcp_pilot_allows(user_id, row.id))
 
 
 def _view(db, *, user_id, client_id, resource, scopes):
@@ -115,6 +117,9 @@ def begin_mcp_consent(
             or not isinstance(code_challenge, str) or not CHALLENGE_PATTERN.fullmatch(code_challenge)):
         raise _deny()
     user_id, session_id, now = _subject(db, auth)
+    view = _view(db, user_id=user_id, client_id=client_id, resource=resource, scopes=scopes)
+    if settings.environment != "development" and not view.workspaces:
+        raise _deny()
     handle, csrf = secrets.token_urlsafe(48), secrets.token_urlsafe(48)
     db.add(MCPConsent(
         user_id=user_id, session_id=session_id,
@@ -125,8 +130,7 @@ def begin_mcp_consent(
         issued_at=now, expires_at=now + CONSENT_LIFETIME,
     ))
     db.flush()
-    return StartedConsent(handle, csrf, _view(
-        db, user_id=user_id, client_id=client_id, resource=resource, scopes=scopes))
+    return StartedConsent(handle, csrf, view)
 
 
 def _pending(db, auth, registration, handle):

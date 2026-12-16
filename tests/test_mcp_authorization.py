@@ -113,3 +113,66 @@ def test_current_account_and_membership_rechecked(memberships, change):
     with pytest.raises(MCPAccessDenied):
         require_mcp_read_access(db, user_id=user_id, workspace_id=workspace_id,
                                 granted_scopes=READ_SCOPES, required_scope=TICKET_READ)
+
+
+def test_production_pilot_requires_exact_pair_and_current_membership(memberships, monkeypatch):
+    from app.core.config import settings
+
+    db, a, b, alpha, bravo, first = memberships
+    db.add(WorkspaceMembership(user_id=a.id, workspace_id=bravo.id, role="owner"))
+    db.add(WorkspaceMembership(user_id=b.id, workspace_id=alpha.id, role="owner"))
+    db.commit()
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ())
+    with pytest.raises(MCPAccessDenied):
+        resolve(db, a, alpha)
+
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs",
+                        ((a.id, alpha.id), (b.id, bravo.id)))
+    assert resolve(db, a, alpha).workspace_id == alpha.id
+    assert resolve(db, b, bravo).workspace_id == bravo.id
+    for user, workspace in ((a, bravo), (b, alpha)):
+        with pytest.raises(MCPAccessDenied):
+            resolve(db, user, workspace)
+
+    first.role = "member"
+    db.commit()
+    with pytest.raises(MCPAccessDenied):
+        resolve(db, a, alpha)
+
+
+@pytest.mark.parametrize("environment", ["staging", "test", "Production", "prod"])
+def test_unrecognized_environment_never_enables_pilot(memberships, monkeypatch, environment):
+    from app.core.config import settings
+
+    db, a, _, alpha, _, _ = memberships
+    monkeypatch.setattr(settings, "environment", environment)
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ((a.id, alpha.id),))
+    with pytest.raises(MCPAccessDenied):
+        resolve(db, a, alpha)
+
+
+def test_production_pilot_removal_blocks_issuance_verification_and_guarded_reads(memberships, monkeypatch):
+    from sqlalchemy import select
+    from app.core.config import settings
+    from app.services.mcp_grants import (
+        MCPBinding, issue_mcp_grant, live_mcp_read_predicate, verify_mcp_grant,
+    )
+
+    db, a, _, alpha, _, _ = memberships
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ((a.id, alpha.id),))
+    binding = MCPBinding("https://pilot.example.test", "pilot", "https://pilot.example.test/mcp")
+    _, token = issue_mcp_grant(db, user_id=a.id, workspace_id=alpha.id,
+                               scopes=READ_SCOPES, binding=binding)
+    db.commit()
+    principal = verify_mcp_grant(db, token=token, binding=binding, required_scope=TICKET_READ)
+    assert db.scalar(select(live_mcp_read_predicate(token=token, binding=binding, principal=principal)))
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ())
+    with pytest.raises(MCPAccessDenied):
+        verify_mcp_grant(db, token=token, binding=binding, required_scope=TICKET_READ)
+    assert not db.scalar(select(live_mcp_read_predicate(token=token, binding=binding, principal=principal)))
+    with pytest.raises(MCPAccessDenied):
+        issue_mcp_grant(db, user_id=a.id, workspace_id=alpha.id,
+                        scopes=READ_SCOPES, binding=binding)
+    db.rollback()

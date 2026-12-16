@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.models.user import User
 from app.models.workspace import Workspace
 from app.models.workspace_membership import WorkspaceMembership
@@ -38,6 +39,17 @@ class MCPReadPrincipal:
     scopes: frozenset[str]
 
 
+def mcp_pilot_allows(user_id: int, workspace_id: int) -> bool:
+    """Deployment eligibility; never substitutes for current membership or scopes."""
+    if (type(user_id) is not int or user_id <= 0
+            or type(workspace_id) is not int or workspace_id <= 0):
+        return False
+    if settings.environment == "development":
+        return True
+    return (settings.environment == "production"
+            and (user_id, workspace_id) in settings.mcp_production_pilot_pairs)
+
+
 def require_mcp_read_access(
     db: Session,
     *,
@@ -60,6 +72,7 @@ def require_mcp_read_access(
         or not granted_scopes <= READ_SCOPES
         or not isinstance(required_scope, str)
         or required_scope not in granted_scopes
+        or not mcp_pilot_allows(user_id, workspace_id)
     ):
         raise MCPAccessDenied("MCP access denied.")
 
