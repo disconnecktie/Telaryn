@@ -37,8 +37,9 @@ def validate_fixture(config, environ):
         valid_callback = (
             callback.scheme == "https" and callback.netloc == "chatgpt.com"
             and not callback.query and not callback.fragment
-            and (callback.path == "/connector_platform_oauth_redirect"
-                 or re.fullmatch(r"/connector/oauth/[A-Za-z0-9_-]{1,200}", callback.path))
+            # This fixture does not yet implement the issuer response parameter
+            # required for stable callback mode. Use the exact dedicated URI.
+            and re.fullmatch(r"/connector/oauth/[A-Za-z0-9_-]{1,200}", callback.path)
         )
     except (TypeError, ValueError):
         raise RuntimeError("Invalid fixture configuration.") from None
