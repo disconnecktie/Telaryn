@@ -1,4 +1,4 @@
-"""Default-off development maintenance; one bounded transaction per tick."""
+"""Default-off MCP maintenance; one bounded transaction per tick."""
 from __future__ import annotations
 
 import asyncio
@@ -10,6 +10,7 @@ from sqlalchemy import delete, exists, or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.mcp_production_config import production_mcp_enabled
 from app.core.diagnostics import log_diagnostic_event
 from app.core.time import utc_now
 from app.db.session import SessionLocal
@@ -117,11 +118,27 @@ def run_maintenance_tick():
     """Run at most one batch, only when explicitly enabled in development."""
     if not maintenance_enabled():
         return None
-    with SessionLocal() as db:
+    return _maintenance_tick(SessionLocal, expire_audit=settings.mcp_audit_retention_dev_enabled)
+
+
+def production_maintenance_enabled(app):
+    return production_mcp_enabled(app) and settings.mcp_production_maintenance_enabled
+
+
+def run_production_maintenance_tick(app, factory):
+    """Only the explicitly enabled dedicated listener may run this worker."""
+    if not production_maintenance_enabled(app):
+        return None
+    # Audit retention requires a separate production policy decision.
+    return _maintenance_tick(factory, expire_audit=False)
+
+
+def _maintenance_tick(factory, *, expire_audit):
+    with factory() as db:
         try:
             result = _run_due_batch(db, interval_seconds=settings.mcp_maintenance_interval_seconds,
                                     batch_size=settings.mcp_maintenance_batch_size,
-                                    expire_audit=settings.mcp_audit_retention_dev_enabled)
+                                    expire_audit=expire_audit)
             db.commit()
         except Exception:
             db.rollback()
@@ -134,9 +151,18 @@ def run_maintenance_tick():
 
 async def run_mcp_maintenance_worker(stop_event: asyncio.Event) -> None:
     """Wait between ticks; finish an in-flight transaction before shutdown."""
-    while not stop_event.is_set() and maintenance_enabled():
+    await _run_worker(stop_event, maintenance_enabled, run_maintenance_tick)
+
+
+async def run_production_maintenance_worker(stop_event, app, factory):
+    await _run_worker(stop_event, lambda: production_maintenance_enabled(app),
+                      lambda: run_production_maintenance_tick(app, factory))
+
+
+async def _run_worker(stop_event, enabled, tick):
+    while not stop_event.is_set() and enabled():
         try:
-            await asyncio.to_thread(run_maintenance_tick)
+            await asyncio.to_thread(tick)
         except Exception as error:
             # Never log exception messages/SQL or credential values.
             log_diagnostic_event("mcp_maintenance_failed", level=logging.ERROR,

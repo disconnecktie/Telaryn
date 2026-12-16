@@ -107,6 +107,7 @@ class Settings(BaseSettings):
 
     # Dedicated production listener only; the normal app never consumes these gates.
     mcp_production_enabled: bool = False
+    mcp_production_maintenance_enabled: bool = False
     mcp_production_issuer: str = ""
     mcp_production_client_id: str = ""
     mcp_production_redirect_uri: str = ""

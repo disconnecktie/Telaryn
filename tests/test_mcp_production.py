@@ -250,3 +250,39 @@ def test_schema_verification_rejects_unversioned_database():
             verify_current_schema(sessionmaker(bind=engine))
     finally:
         engine.dispose()
+
+
+def test_production_maintenance_default_off():
+    assert Settings.model_fields["mcp_production_maintenance_enabled"].default is False
+
+
+def test_offline_revocation_is_durable_and_subject_scoped(fixture, monkeypatch):
+    from app.models.mcp_security_event import MCPSecurityEvent
+    from app.services.mcp_authorization import READ_SCOPES, PROJECT_READ, MCPAccessDenied
+    from app.services.mcp_grants import MCPBinding, issue_mcp_grant, verify_mcp_grant
+
+    _, factory, (user_id, workspace_id, other_id, other_workspace), ordinary = fixture
+    binding = MCPBinding(ISSUER, CLIENT, ISSUER + "/mcp")
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs",
+                        ((user_id, workspace_id), (other_id, other_workspace)))
+    with factory() as db:
+        _, first = issue_mcp_grant(db, user_id=user_id, workspace_id=workspace_id,
+                                   scopes=READ_SCOPES, binding=binding)
+        _, second = issue_mcp_grant(db, user_id=other_id, workspace_id=other_workspace,
+                                    scopes=READ_SCOPES, binding=binding)
+        db.commit()
+    # The unit test invokes the transaction directly; actual operations must
+    # stop the listener first. This flag does not prove listener shutdown.
+    with pytest.raises(ValueError):
+        production.revoke_subject_offline(factory, user_id=user_id, listener_stopped=False)
+    with pytest.raises(ValueError):
+        production.revoke_subject_offline(factory, user_id=999999, listener_stopped=True)
+    assert production.revoke_subject_offline(factory, user_id=user_id, listener_stopped=True) == 1
+    with factory() as db:
+        with pytest.raises(MCPAccessDenied):
+            verify_mcp_grant(db, token=first, binding=binding, required_scope=PROJECT_READ)
+        assert verify_mcp_grant(db, token=second, binding=binding,
+                                required_scope=PROJECT_READ).user_id == other_id
+        assert require_auth_context(session_token=ordinary, db=db).user.id == user_id
+        event = db.scalar(select(MCPSecurityEvent).where(MCPSecurityEvent.event == "subject_invalidated"))
+        assert event.subject_user_id == user_id and event.affected_count == 1

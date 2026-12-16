@@ -278,3 +278,33 @@ def test_concurrent_audit_expiration_claimed_once(store, monkeypatch):
         results = list(pool.map(lambda _: worker.run_maintenance_tick(), range(2)))
     completed = [result for result in results if result is not None]
     assert len(completed) == 1 and completed[0].audit_events == 1
+
+
+def test_production_maintenance_is_dedicated_and_preserves_audit(store, monkeypatch):
+    from fastapi import FastAPI
+    from app.core.mcp_production_config import PRODUCTION_APP_MARKER
+
+    sessions, clock, ids = store
+    monkeypatch.setattr(worker.settings, "environment", "production")
+    monkeypatch.setattr(worker.settings, "mcp_production_enabled", True)
+    monkeypatch.setattr(worker.settings, "mcp_production_maintenance_enabled", True)
+    monkeypatch.setattr(worker.settings, "mcp_audit_retention_dev_enabled", True)
+    normal = FastAPI()
+    dedicated = FastAPI()
+    dedicated.state.mcp_production_marker = PRODUCTION_APP_MARKER
+    with sessions() as db:
+        db.add(MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                subject_user_id=ids[0], affected_count=1,
+                                created_at=clock[0] - timedelta(days=91)))
+        db.commit()
+    assert worker.run_maintenance_tick() is None
+    assert worker.run_production_maintenance_tick(normal, sessions) is None
+    monkeypatch.setattr(worker.settings, "mcp_production_maintenance_enabled", False)
+    assert worker.run_production_maintenance_tick(dedicated, sessions) is None
+    monkeypatch.setattr(worker.settings, "mcp_production_maintenance_enabled", True)
+    assert worker.run_production_maintenance_tick(dedicated, sessions) == worker.MaintenanceResult(
+        MCPCleanupResult(grants=1), 1)
+    with sessions() as db:
+        assert count(db, MCPSecurityEvent, MCPSecurityEvent.event == "read_tool") == 1
+    monkeypatch.setattr(worker.settings, "mcp_production_enabled", False)
+    assert worker.run_production_maintenance_tick(dedicated, sessions) is None

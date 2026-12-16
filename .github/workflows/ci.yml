@@ -127,6 +127,11 @@ jobs:
           fixture run --rm -T -e MCP_CI_LOGIN_PASSWORD mcp-fixture python -c 'import os; from app.core.config import settings; from app.mcp_external_fixture import validate_fixture, seed_synthetic; validate_fixture(settings, os.environ); seed_synthetic(os.environ["MCP_CI_LOGIN_PASSWORD"])'
           fixture up -d --no-build mcp-fixture
           python tests/mcp_fixture_smoke.py
+          # Reuse only this disposable CI database, with a different listener
+          # and registration. The real production deployment is not involved.
+          fixture stop mcp-fixture
+          bash tests/mcp_production_tls_smoke.sh
+
 
   mcp-browser:
     name: MCP disposable Chromium smoke

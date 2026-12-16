@@ -4,6 +4,8 @@ Run only behind an approved private ingress; never publish this origin port.
 No normal application routes or AI/background review workers are installed.
 """
 from contextlib import asynccontextmanager
+import argparse
+import asyncio
 import logging
 from urllib.parse import urlsplit
 
@@ -31,6 +33,10 @@ from app.services.mcp_authorization import (
     MCPAccessDenied, PROJECT_READ, READ_SCOPES, require_mcp_read_access,
 )
 from app.services.mcp_resource_limits import mcp_session_factory
+from app.services.mcp_maintenance_worker import (
+    production_maintenance_enabled, run_production_maintenance_worker,
+)
+from app.services.mcp_grants import lock_mcp_grant_subject, revoke_mcp_grants_for_subject
 
 
 def verify_current_schema(factory):
@@ -56,7 +62,16 @@ async def lifespan(app):
             async with mcp_transport_lifespan(app):
                 if app.state.mcp_transport is None:
                     raise RuntimeError("Production MCP transport failed to initialize.")
-                yield
+                stop = asyncio.Event()
+                worker = None
+                if production_maintenance_enabled(app):
+                    worker = asyncio.create_task(run_production_maintenance_worker(stop, app, factory))
+                try:
+                    yield
+                finally:
+                    stop.set()
+                    if worker is not None:
+                        await worker
         finally:
             app.state.oauth_session_factory = None
 
@@ -126,12 +141,50 @@ def create_production_app():
     return ProductionIngress(app, host=urlsplit(settings.mcp_production_issuer).netloc)
 
 
+def revoke_subject_offline(factory, *, user_id, listener_stopped):
+    """Operator-only transaction; caller must stop all listeners and drain requests.
+
+    Revokes all MCP grants, pending consent and unconsumed codes for the
+    exact subject, not ordinary browser sessions or workspace membership.
+    The confirmation is an operator assertion, not a network/process check.
+    """
+    if listener_stopped is not True or type(user_id) is not int or user_id <= 0:
+        raise ValueError("Explicit offline revocation confirmation and positive subject ID required.")
+    with factory() as db:
+        try:
+            if not lock_mcp_grant_subject(db, user_id=user_id):
+                raise ValueError("Subject not found.")
+            count = revoke_mcp_grants_for_subject(db, user_id=user_id)
+            db.commit()
+            return count
+        except Exception:
+            db.rollback()
+            raise
+
+
 def main():
     import uvicorn
 
+    parser = argparse.ArgumentParser(description="Dedicated Telaryn MCP production listener")
+    commands = parser.add_subparsers(dest="command")
+    commands.add_parser("serve")
+    revoke = commands.add_parser("revoke-subject")
+    revoke.add_argument("--user-id", required=True, type=int)
+    revoke.add_argument("--confirm-listener-stopped", action="store_true", required=True)
+    args = parser.parse_args()
     validate_production_config(settings)
     configure_diagnostics(level=settings.log_level, output=settings.log_format,
                           environment=settings.environment)
+    if args.command == "revoke-subject":
+        try:
+            with mcp_session_factory(SessionLocal) as factory:
+                verify_current_schema(factory)
+                count = revoke_subject_offline(factory, user_id=args.user_id,
+                                               listener_stopped=args.confirm_listener_stopped)
+        except Exception:
+            raise SystemExit("MCP subject revocation failed; keep the listener stopped.") from None
+        print(f"MCP subject invalidated; grants marked revoked: {count}.")
+        return
     # The deployment must isolate this port from public/direct-origin access.
     # TCP probes only; no generic health or application routes are exposed.
     uvicorn.run(create_production_app(), host="0.0.0.0", port=8000, workers=1,
