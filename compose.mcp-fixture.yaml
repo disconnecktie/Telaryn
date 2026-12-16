@@ -1,0 +1,60 @@
+# Separate disposable local stack. Never combine with compose.yaml.
+# No production env file, networks, database volume, or backend credentials.
+name: telaryn-mcp-fixture
+
+services:
+  mcp-fixture-db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: mcp_fixture
+      POSTGRES_USER: mcp_fixture
+      POSTGRES_PASSWORD: ${MCP_FIXTURE_DB_PASSWORD:?Set a unique random fixture database password}
+    command: ["postgres", "-c", "statement_timeout=3000", "-c", "lock_timeout=1000",
+              "-c", "idle_in_transaction_session_timeout=10000"]
+    volumes:
+      - fixture_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mcp_fixture -d mcp_fixture"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  mcp-fixture:
+    image: telaryn-mcp-fixture:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      MCP_FIXTURE_APPROVED: ${MCP_FIXTURE_APPROVED:?Explicit fixture approval required}
+      MCP_FIXTURE_DB_PASSWORD: ${MCP_FIXTURE_DB_PASSWORD:?Set a unique random fixture database password}
+      DATABASE_URL: postgresql+psycopg://mcp_fixture:${MCP_FIXTURE_DB_PASSWORD:?Set fixture password}@mcp-fixture-db:5432/mcp_fixture
+      ENVIRONMENT: development
+      AI_PROVIDER: none
+      AUTH_PROVIDER: local
+      ATLAS_BOOTSTRAP_USER_EMAIL: mcp-fixture-owner@example.com
+      ATLAS_BOOTSTRAP_USER_DISPLAY_NAME: Synthetic fixture owner
+      ATLAS_BOOTSTRAP_WORKSPACE_NAME: Synthetic fixture workspace
+      ATLAS_FRONTEND_ORIGINS: ${MCP_FIXTURE_ISSUER:?Set exact fixture HTTPS issuer}
+      ATLAS_SESSION_COOKIE_NAME: __Host-telaryn_mcp_fixture
+      ATLAS_SESSION_COOKIE_SECURE: "true"
+      SESSION_LIFETIME_DAYS: "1"
+      MCP_OAUTH_DEV_ENABLED: "true"
+      MCP_TRANSPORT_DEV_ENABLED: "true"
+      MCP_MAINTENANCE_DEV_ENABLED: "true"
+      MCP_AUDIT_RETENTION_DEV_ENABLED: "false"
+      MCP_OAUTH_ISSUER: ${MCP_FIXTURE_ISSUER:?Set exact fixture HTTPS issuer}
+      MCP_OAUTH_CLIENT_ID: ${MCP_FIXTURE_CLIENT_ID:?Set pre-registered public client ID}
+      MCP_OAUTH_REDIRECT_URI: ${MCP_FIXTURE_REDIRECT_URI:?Set exact callback-specific ChatGPT redirect}
+    command: ["python", "-m", "app.mcp_external_fixture", "serve"]
+    depends_on:
+      mcp-fixture-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:18765:8000"
+    # The normal image health check is intentionally unavailable at fixture ingress.
+    healthcheck:
+      disable: true
+    restart: "no"
+
+volumes:
+  fixture_data:
