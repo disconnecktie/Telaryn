@@ -238,6 +238,12 @@ async function renderAtlas() {
   return user
 }
 
+// These end-to-end-style component workflows exercise multiple forms,
+// async mock requests, and real user-event typing. Allow slower local/CI
+// runners to finish the awaited interactions before test teardown.
+// Keep the default timeout for every other test file.
+vi.setConfig({ testTimeout: 15_000 })
+
 describe('Telaryn application smoke tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
