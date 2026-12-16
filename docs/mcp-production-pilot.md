@@ -99,3 +99,50 @@ Remaining gates: production credential maintenance, operational revocation
 and shutdown/re-enable procedure, synthetic PostgreSQL production-mode
 end-to-end testing (with verified TLS), actual deployment configuration and
 explicit owner approval. This PR does not activate production.
+
+
+## Production operations candidate
+
+The dedicated listener can opt into `MCP_PRODUCTION_MAINTENANCE_ENABLED=true`
+(default false). It uses the existing transactional schedule and the bounded
+OAuth pool; it finishes its current batch on graceful shutdown. Credential
+cleanup retains the 24-hour grace period; automatic audit deletion is not
+enabled in production. No maintenance route is exposed. Monitor bounded
+maintenance success/failure diagnostics and audit storage. Keep the normal
+application's development maintenance flags off. Approve retention separately.
+
+Emergency stop or eligibility removal:
+1. Block MCP ingress, stop **all** dedicated listener replicas and drain
+   in-flight requests. Do not stop the ordinary Telaryn application.
+2. With the same verified production listener configuration in a one-shot
+   private operator process, run
+   `python -m app.mcp_production revoke-subject --user-id <ID> --confirm-listener-stopped`.
+   Use the exact reviewed subject ID; this intentionally invalidates all MCP
+   grants, unconsumed codes and pending consent for that subject (all workspaces).
+   The confirmation is an assertion, not a process-state check. No ordinary
+   browser session or workspace membership is changed. Keep the listener
+   stopped if the command fails. Repeat for each affected subject, including
+   removed pilot subjects; do not rely on the current allowlist to identify
+   every affected account. Verify the subject_invalidated audit events and
+   credential state using metadata only.
+3. Keep ingress blocked and the listener stopped for at least ten minutes
+   after the last possible login/request completion, so existing short-lived
+   consent browser sessions and handoffs expire. Never restore an old database
+   snapshot containing live grants without invalidating them first.
+4. Remove affected eligibility and redeploy configuration consistently.
+   Re-enable only after review and explicit approval; require fresh consent.
+   Existing grants do not become permanently revoked just because a flag
+   or allowlist was changed.
+
+The command is a trusted operator CLI, not an authenticated administrator
+HTTP endpoint. Its audit actor is internal; record the human operator and
+approval in the private deployment runbook. The command never prints raw
+credentials or database connection details.
+
+CI production-mode smoke uses the existing disposable synthetic PostgreSQL
+stack, switches off its development listener, installs a generated local CA
+and hostname-bound server certificate, and starts the actual production
+entry point with TLS verify-full. It runs the eleven-tool smoke and revocation
+flow using a distinct fictitious client/issuer and confirms encrypted server
+connections. It never contacts ChatGPT or production infrastructure. This
+does not prove real Azure/Cloudflare origin isolation or edge configuration.

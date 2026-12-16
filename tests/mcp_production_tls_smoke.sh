@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Invoked only from the isolated CI fixture job after its development smoke.
+set -euo pipefail
+[[ "${CI:-}" == true && "${MCP_FIXTURE_APPROVED:-}" == yes ]]
+[[ "${MCP_FIXTURE_ISSUER:-}" == https://mcp-test.example.test ]]
+[[ "${MCP_FIXTURE_CLIENT_ID:-}" == synthetic-fixture-ci ]]
+[[ "${MCP_FIXTURE_DB_PASSWORD:-}" =~ ^[a-f0-9]{64}$ ]]
+[[ "${MCP_CI_LOGIN_PASSWORD:-}" =~ ^[a-f0-9]{64}$ ]]
+fixture() { docker compose --env-file /dev/null -f compose.mcp-fixture.yaml "$@"; }
+sql() { fixture exec -T mcp-fixture-db psql -X -v ON_ERROR_STOP=1 -U mcp_fixture -d mcp_fixture "$@"; }
+tls="$(mktemp -d)"
+listener=telaryn-mcp-production-ci
+cleanup() {
+  docker rm -f "$listener" >/dev/null 2>&1 || true
+  rm -rf "$tls"
+}
+trap cleanup EXIT
+# Confirm identity before changing the disposable database's TLS config.
+[[ "$(sql -Atc 'SELECT current_database() || chr(58) || current_user')" == mcp_fixture:mcp_fixture ]]
+[[ "$(sql -Atc 'SELECT count(*) FROM users')" == 2 ]]
+[[ "$(sql -Atc 'SELECT count(*) FROM projects')" == 3 ]]
+[[ "$(sql -Atc 'SELECT count(*) FROM tickets')" == 4 ]]
+openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 1 \
+  -subj '/CN=Ephemeral synthetic CA' -addext 'basicConstraints=critical,CA:TRUE' \
+  -keyout "$tls/ca.key" -out "$tls/ca.crt" >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -sha256 -subj '/CN=mcp-fixture-db' \
+  -keyout "$tls/server.key" -out "$tls/server.csr" >/dev/null 2>&1
+printf '%s\n' 'subjectAltName=DNS:mcp-fixture-db' 'extendedKeyUsage=serverAuth' > "$tls/server.ext"
+openssl x509 -req -in "$tls/server.csr" -CA "$tls/ca.crt" -CAkey "$tls/ca.key" \
+  -CAcreateserial -out "$tls/server.crt" -days 1 -sha256 -extfile "$tls/server.ext" >/dev/null 2>&1
+chmod 644 "$tls/ca.crt"
+fixture cp "$tls/server.crt" mcp-fixture-db:/var/lib/postgresql/data/mcp-ci-server.crt
+fixture cp "$tls/server.key" mcp-fixture-db:/var/lib/postgresql/data/mcp-ci-server.key
+fixture exec -T -u root mcp-fixture-db sh -ec 'chown postgres:postgres /var/lib/postgresql/data/mcp-ci-server.crt /var/lib/postgresql/data/mcp-ci-server.key; chmod 600 /var/lib/postgresql/data/mcp-ci-server.key'
+sql -c "ALTER SYSTEM SET ssl_cert_file = 'mcp-ci-server.crt'"
+sql -c "ALTER SYSTEM SET ssl_key_file = 'mcp-ci-server.key'"
+sql -c "ALTER SYSTEM SET ssl = 'on'"
+fixture restart mcp-fixture-db
+for attempt in $(seq 1 30); do
+  if [[ "$(sql -Atc 'SHOW ssl' 2>/dev/null || true)" == on ]]; then break; fi
+  sleep 1
+done
+[[ "$(sql -Atc 'SHOW ssl')" == on ]]
+export MCP_PRODUCTION_PILOT_PAIRS="$(sql -Atc "SELECT json_build_array(json_build_array(u.id,m.workspace_id)) FROM users u JOIN workspace_memberships m ON m.user_id=u.id WHERE u.email='mcp-fixture-owner@example.com' AND m.role='owner'")"
+export DATABASE_URL="postgresql+psycopg://mcp_fixture:${MCP_FIXTURE_DB_PASSWORD}@mcp-fixture-db:5432/mcp_fixture?sslmode=verify-full&sslrootcert=/tmp/mcp-ci-ca.crt"
+# Do not print connection strings, secrets, or container environment.
+fixture run -d --no-deps --service-ports --name "$listener" \
+  -v "$tls/ca.crt:/tmp/mcp-ci-ca.crt:ro" \
+  -e DATABASE_URL -e MCP_PRODUCTION_PILOT_PAIRS \
+  -e ENVIRONMENT=production -e MCP_PRODUCTION_ENABLED=true \
+  -e MCP_PRODUCTION_MAINTENANCE_ENABLED=true \
+  -e MCP_PRODUCTION_ISSUER=https://mcp.example.test \
+  -e MCP_PRODUCTION_CLIENT_ID=synthetic-production-ci \
+  -e MCP_PRODUCTION_REDIRECT_URI=https://chatgpt.com/connector/oauth/synthetic-production-ci \
+  -e ATLAS_FRONTEND_ORIGINS=https://mcp.example.test \
+  -e ATLAS_SESSION_COOKIE_NAME=__Host-telaryn_mcp_session \
+  -e MCP_OAUTH_DEV_ENABLED=false -e MCP_TRANSPORT_DEV_ENABLED=false \
+  -e MCP_MAINTENANCE_DEV_ENABLED=false -e MCP_AUDIT_RETENTION_DEV_ENABLED=false \
+  -e MCP_OAUTH_ISSUER= -e MCP_OAUTH_CLIENT_ID= -e MCP_OAUTH_REDIRECT_URI= \
+  mcp-fixture python -m app.mcp_production
+PYTHONPATH=tests python - <<'PY'
+import mcp_fixture_smoke as smoke
+smoke.HOST = "mcp.example.test"
+smoke.ISSUER = "https://" + smoke.HOST
+smoke.CLIENT = "synthetic-production-ci"
+smoke.CALLBACK = "https://chatgpt.com/connector/oauth/synthetic-production-ci"
+smoke.main()
+PY
+# At least one live pooled connection must be negotiated over TLS.
+[[ "$(sql -Atc "SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE s.ssl AND a.datname='mcp_fixture' AND a.usename='mcp_fixture'")" -ge 1 ]]
+[[ "$(sql -Atc "SELECT count(*) FROM mcp_grants WHERE issuer='https://mcp.example.test' AND revoked_at IS NOT NULL")" == 1 ]]
+echo 'Production-mode PostgreSQL verify-full, all eleven reads and revocation passed.'
