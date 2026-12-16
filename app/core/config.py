@@ -1,9 +1,10 @@
 """Environment-backed settings for persistence and optional AI providers."""
 
+import json
 from typing import Annotated, Literal
 
-from pydantic import AliasChoices, Field, PositiveInt
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic import AliasChoices, Field, PositiveInt, field_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
 PilotId = Annotated[int, Field(strict=True, gt=0)]
@@ -106,7 +107,7 @@ class Settings(BaseSettings):
 
     # Eligibility only: this does not activate any production HTTP route.
     # Exact pairs prevent a cross-product of independently allowed IDs.
-    mcp_production_pilot_pairs: tuple[tuple[PilotId, PilotId], ...] = Field(
+    mcp_production_pilot_pairs: Annotated[tuple[tuple[PilotId, PilotId], ...], NoDecode] = Field(
         default=(), max_length=16,
     )
 
@@ -131,6 +132,20 @@ class Settings(BaseSettings):
     ai_review_reasoning_effort: Literal[
         "none", "low", "medium", "high", "xhigh"
     ] = "low"
+
+    @field_validator("mcp_production_pilot_pairs", mode="before")
+    @classmethod
+    def parse_mcp_production_pilot_pairs(cls, value):
+        # Decode here rather than in the settings source, where JSON null
+        # can be treated as a missing value and silently select the default.
+        if isinstance(value, str):
+            try:
+                value = json.loads(value)
+            except ValueError:
+                raise ValueError("MCP pilot eligibility requires a JSON array of ID pairs.") from None
+        if not isinstance(value, (list, tuple)):
+            raise ValueError("MCP pilot eligibility requires an array of ID pairs.")
+        return value
 
     @property
     def effective_project_review_lease_seconds(self) -> float:
