@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from base64 import urlsafe_b64encode
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
@@ -44,6 +45,12 @@ def digest_session_token(token: str) -> str:
     return sha256(token.encode("utf-8")).hexdigest()
 
 
+def digest_mcp_browser_token(token: str) -> str:
+    # Full 256-bit digest, encoded in a non-hex namespace. Ordinary session
+    # lookups (including older backend images) can never match these rows.
+    return "mcp:" + urlsafe_b64encode(sha256(token.encode("utf-8")).digest()).decode("ascii").rstrip("=")
+
+
 @dataclass(frozen=True)
 class AuthContext:
     user: User
@@ -59,7 +66,8 @@ def create_auth_session(db: Session, user: User, *, workspace_id: int | None = N
     session = AuthSession(
         user_id=user.id,
         workspace_id=workspace_id,
-        token_hash=digest_session_token(raw_token),
+        token_hash=(digest_mcp_browser_token(raw_token) if mcp_browser
+                    else digest_session_token(raw_token)),
         expires_at=utc_now() + (timedelta(minutes=10) if mcp_browser
                                 else timedelta(days=settings.session_lifetime_days)),
     )
@@ -96,7 +104,8 @@ def _resolve_auth_context(session_token, db, *, mcp_browser):
         raise unauthorized
     session = db.scalar(
         select(AuthSession).where(
-            AuthSession.token_hash == digest_session_token(session_token),
+            AuthSession.token_hash == (digest_mcp_browser_token(session_token) if mcp_browser
+                                       else digest_session_token(session_token)),
             AuthSession.revoked_at.is_(None),
             AuthSession.expires_at > utc_now(),
         )

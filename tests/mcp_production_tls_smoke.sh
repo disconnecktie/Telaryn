@@ -42,7 +42,16 @@ for attempt in $(seq 1 30); do
 done
 [[ "$(sql -Atc 'SHOW ssl')" == on ]]
 export MCP_PRODUCTION_PILOT_PAIRS="$(sql -Atc "SELECT json_build_array(json_build_array(u.id,m.workspace_id)) FROM users u JOIN workspace_memberships m ON m.user_id=u.id WHERE u.email='mcp-fixture-owner@example.com' AND m.role='owner'")"
-export DATABASE_URL="postgresql+psycopg://mcp_fixture:${MCP_FIXTURE_DB_PASSWORD}@mcp-fixture-db:5432/mcp_fixture?sslmode=verify-full&sslrootcert=/tmp/mcp-ci-ca.crt"
+# Use the same DBA permissions script intended for the pilot, not the
+# synthetic database owner. Only CI generates this disposable credential.
+export MCP_CI_RUNTIME_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+echo "::add-mask::$MCP_CI_RUNTIME_PASSWORD"
+fixture exec -T -e MCP_CI_RUNTIME_PASSWORD mcp-fixture-db psql -X -v ON_ERROR_STOP=1 -U mcp_fixture -d mcp_fixture <<'SQL'
+\getenv runtime_password MCP_CI_RUNTIME_PASSWORD
+CREATE ROLE telaryn_mcp_runtime LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS NOINHERIT PASSWORD :'runtime_password';
+SQL
+sql --single-transaction < app/db/mcp_runtime_permissions.sql
+export DATABASE_URL="postgresql+psycopg://telaryn_mcp_runtime:${MCP_CI_RUNTIME_PASSWORD}@mcp-fixture-db:5432/mcp_fixture?sslmode=verify-full&sslrootcert=/tmp/mcp-ci-ca.crt"
 # Do not print connection strings, secrets, or container environment.
 fixture run -d --no-deps --name "$listener" \
   -v "$tls/ca.crt:/tmp/mcp-ci-ca.crt:ro" \
@@ -85,7 +94,39 @@ else:
     conn.close()
     raise SystemExit("Unexpected direct-origin access.")
 ' "$address"
+# The actual role must be unable to read or create an ordinary session,
+# change content, read unrelated tables, or alter audit records.
+docker run --rm -i --network "$network" -v "$tls/ca.crt:/tmp/mcp-ci-ca.crt:ro" \
+  -e DATABASE_URL telaryn-mcp-fixture:local python - <<'PY'
+import os
+from sqlalchemy import create_engine, text
+from sqlalchemy.exc import DBAPIError
+
+engine = create_engine(os.environ["DATABASE_URL"], hide_parameters=True)
+with engine.connect() as conn:
+    assert conn.scalar(text("SELECT current_user")) == "telaryn_mcp_runtime"
+    assert conn.scalar(text("SELECT count(*) FROM auth_sessions WHERE token_hash NOT LIKE 'mcp:%'")) == 0
+    assert conn.scalar(text("SELECT count(*) FROM auth_sessions WHERE token_hash LIKE 'mcp:%'")) >= 1
+    conn.rollback()
+    def denied(query):
+        try:
+            conn.execute(text(query))
+        except DBAPIError as error:
+            assert error.orig.sqlstate == "42501"
+        else:
+            raise AssertionError("Restricted database operation unexpectedly permitted.")
+        finally:
+            conn.rollback()
+    denied("INSERT INTO auth_sessions (user_id,workspace_id,token_hash,created_at,expires_at) SELECT user_id,workspace_id,repeat('a',64),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + interval '1 minute' FROM auth_sessions LIMIT 1")
+    denied("UPDATE projects SET name=name")
+    denied("UPDATE tickets SET title=title")
+    denied("UPDATE users SET password_hash=password_hash")
+    denied("SELECT * FROM feedback_submissions")
+    denied("DELETE FROM mcp_security_events")
+engine.dispose()
+print("Restricted database role denied ordinary session creation and content writes.")
+PY
 # At least one live pooled connection must be negotiated over TLS.
-[[ "$(sql -Atc "SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE s.ssl AND a.datname='mcp_fixture' AND a.usename='mcp_fixture'")" -ge 1 ]]
+[[ "$(sql -Atc "SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE s.ssl AND a.datname='mcp_fixture' AND a.usename='telaryn_mcp_runtime'")" -ge 1 ]]
 [[ "$(sql -Atc "SELECT count(*) FROM mcp_grants WHERE issuer='https://mcp.example.test' AND revoked_at IS NOT NULL")" == 1 ]]
 echo 'Production-mode PostgreSQL verify-full, all eleven reads and revocation passed.'

@@ -157,3 +157,29 @@ The production-mode CI smoke now models a sidecar sharing the listener's
 network namespace, with no published port, and verifies that an independent
 container on the same Docker network cannot connect to port 8000. This is
 local isolation evidence, not proof of the live Azure deployment.
+
+
+## Restricted production database identity
+
+The pilot uses a fresh, non-owner login role named `telaryn_mcp_runtime`;
+never reuse the database administrator or migration role. The trusted DBA
+creates the role with no memberships, administrative privileges, ownership
+or schema/database CREATE permission, then reviews and applies
+`app/db/mcp_runtime_permissions.sql` in a single transaction. Do not put
+passwords in this script, source, logs or command-line arguments. Store the
+separate verified-TLS connection in the private secret store.
+
+MCP browser-session digests use a non-hex namespace containing a full
+SHA-256 digest. PostgreSQL's restrictive row policy prevents this role
+from reading or inserting ordinary session rows; even an older ordinary
+backend performs only hex-digest lookups. Other application roles retain
+their existing access. No schema migration is needed. The production
+listener checks role identity, RLS and selected effective privileges at
+startup. CI runs the actual production OAuth/read flow with this role and
+negative permission checks. Database table-level SELECT privileges still
+allow the role to read all rows in the granted tables (including password
+hashes needed by local authentication); per-workspace and AI visibility
+are enforced by the application, not database RLS on project data.
+The runtime can insert MCP credential/audit rows and lock user/session
+records; this is not a read-only PostgreSQL role. Review any further
+privilege changes and do not grant blanket schema/table permissions.
