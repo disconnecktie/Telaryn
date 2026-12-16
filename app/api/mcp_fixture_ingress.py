@@ -1,9 +1,9 @@
-"""Restricted ingress for the isolated, synthetic MCP external fixture only.
+"""Restricted ingress for dedicated MCP listeners, never the normal app.
 
-Never install on the normal Telaryn application. The listener must be
-reachable only from the local tunnel process. Cloudflare terminates HTTPS;
-the wrapper checks the canonical host/proto and ignores all other proxy
-identity headers. This is not a general trusted-proxy middleware.
+The fixture listener is loopback-only; the production listener requires
+a separately reviewed private origin accessible only from trusted ingress.
+Canonical host/proto checks do not themselves authenticate the proxy.
+Forwarding identity headers are discarded.
 """
 import json
 
@@ -48,6 +48,8 @@ def failure(status, *, retry=None):
 
 
 class FixtureIngress:
+    oauth_routes = OAUTH_ROUTES
+
     def __init__(self, app, *, host, clock=None):
         self.app = app
         self.host = host.encode("ascii")
@@ -66,7 +68,7 @@ class FixtureIngress:
         headers = scope["headers"]
         values = lambda name: [value for key, value in headers if key == name]
         path, method = scope["path"], scope["method"]
-        routes = OAUTH_ROUTES | RESOURCE_ROUTES
+        routes = self.oauth_routes | RESOURCE_ROUTES
         if (values(b"host") != [self.host]
                 or values(b"x-forwarded-proto") != [b"https"]
                 or path not in routes or method not in routes[path]
@@ -155,3 +157,9 @@ class FixtureIngress:
             await self.app(forwarded, replay, protected_send)
         finally:
             self.capacity.release()
+
+
+class ProductionIngress(FixtureIngress):
+    """Reuse reviewed bounds on a private, dedicated production listener."""
+    oauth_routes = {path: methods for path, methods in OAUTH_ROUTES.items()
+                    if path != "/auth/session"}

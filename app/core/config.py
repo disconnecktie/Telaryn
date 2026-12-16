@@ -105,6 +105,12 @@ class Settings(BaseSettings):
     mcp_oauth_client_id: str = ""
     mcp_oauth_redirect_uri: str = ""
 
+    # Dedicated production listener only; the normal app never consumes these gates.
+    mcp_production_enabled: bool = False
+    mcp_production_issuer: str = ""
+    mcp_production_client_id: str = ""
+    mcp_production_redirect_uri: str = ""
+
     # Eligibility only: this does not activate any production HTTP route.
     # Exact pairs prevent a cross-product of independently allowed IDs.
     mcp_production_pilot_pairs: Annotated[tuple[tuple[PilotId, PilotId], ...], NoDecode] = Field(
