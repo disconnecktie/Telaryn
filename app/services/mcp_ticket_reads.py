@@ -39,6 +39,7 @@ class MCPTicketNotFound(Exception):
 class MCPTicketSummary(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
     public_reference: str
+    display_reference: str
     title: str
     status: TicketStatus
     priority: TicketPriority
@@ -85,7 +86,7 @@ def guarded_mcp_ticket_statement(db, *, token, binding, include_archived, column
 
 
 _SUMMARY_COLUMNS = (
-    Ticket.public_id, func.substr(Ticket.title, 1, 200).label("title"),
+    Ticket.public_id, Ticket.workspace_ticket_number, func.substr(Ticket.title, 1, 200).label("title"),
     Ticket.status, Ticket.priority, Ticket.ticket_type,
     Project.public_id.label("project_reference"), Project.archived_at,
 )
@@ -93,7 +94,9 @@ _SUMMARY_COLUMNS = (
 
 def _summary(row):
     return MCPTicketSummary(
-        public_reference=row.public_id, title=row.title, status=row.status,
+        public_reference=row.public_id,
+        display_reference=f"TKT-{row.workspace_ticket_number:03d}",
+        title=row.title, status=row.status,
         priority=row.priority, ticket_type=row.ticket_type,
         project_reference=row.project_reference, project_archived=row.archived_at is not None,
     )

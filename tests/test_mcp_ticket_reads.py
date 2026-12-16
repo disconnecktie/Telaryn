@@ -103,13 +103,18 @@ def test_workspace_parent_and_ticket_privacy(store):
     with Session(engine) as db:
         page = list_tickets(db, token)
         assert refs(page) == VISIBLE and page.next_cursor is None
-        assert refs(list_tickets(db, other)) == [REFS["D"]]
+        other_page = list_tickets(db, other)
+        assert refs(other_page) == [REFS["D"]]
+        assert page.tickets[0].display_reference == other_page.tickets[0].display_reference == "TKT-001"
+        for item in page.tickets:
+            number = db.scalar(select(Ticket.workspace_ticket_number).where(Ticket.public_id == item.public_reference))
+            assert item.display_reference == f"TKT-{number:03d}"
         assert page.tickets[0].project_reference == PROJECTS["A"]
         assert page.tickets[1].project_reference is None
         assert not page.tickets[1].project_archived
         assert set(page.model_dump()) == {"tickets", "next_cursor"}
         assert set(page.tickets[0].model_dump()) == {
-            "public_reference", "title", "status", "priority", "ticket_type",
+            "public_reference", "display_reference", "title", "status", "priority", "ticket_type",
             "project_reference", "project_archived",
         }
         assert len(db.scalars(workspace_ticket_statement(alpha)).all()) == 8
@@ -152,10 +157,11 @@ def test_detail_bounds_and_projection(store):
     with Session(engine) as db:
         detail = get_ticket(db, token, REFS["A"])
         assert detail.title == "Ticket A" and detail.status == TicketStatus.READY
+        assert detail.display_reference == "TKT-001"
         assert detail.description == "x"*2000
         assert detail.truncated_fields == ("description",)
         assert set(detail.model_dump()) == {
-            "public_reference", "title", "status", "priority", "ticket_type",
+            "public_reference", "display_reference", "title", "status", "priority", "ticket_type",
             "project_reference", "project_archived", "description", "truncated_fields",
         }
         assert "Never disclose" not in detail.model_dump_json()

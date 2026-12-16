@@ -353,13 +353,18 @@ def success(client, token, name, arguments=None):
     ("list_ticket_activity_history", {"ticket_reference": VISIBLE_TICKET}, "next_cursor", None),
 ])
 def test_every_read_adapter(work, name, args, field, expected):
-    client, _, _, _, both = work
+    client, engine, _, _, both = work
     payload = success(client, both, "telaryn_" + name, args)
     assert payload[field] == expected
     definition = next(tool.definition() for tool in TOOLS if tool.name == "telaryn_" + name)
     validate_json_schema(payload, definition.outputSchema)
     if name == "list_tickets":
         assert [row["public_reference"] for row in payload["tickets"]] == [VISIBLE_TICKET]
+    if name in {"list_tickets", "get_ticket"}:
+        with Session(engine) as db:
+            number = db.scalar(select(Ticket.workspace_ticket_number).where(Ticket.public_id == VISIBLE_TICKET))
+        ticket = payload["tickets"][0] if name == "list_tickets" else payload
+        assert ticket["display_reference"] == f"TKT-{number:03d}"
     if name == "list_acceptance_criteria":
         assert [row["text"] for row in payload["acceptance_criteria"]] == ["Criterion"]
     if name == "list_subtasks":

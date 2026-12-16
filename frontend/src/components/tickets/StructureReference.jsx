@@ -2,20 +2,22 @@
 import "./StructureReference.css";
 
 function StructureReference({ prefix, referenceNumber, id, ticketPublicId, itemName }) {
-  const hasReferenceNumber = referenceNumber !== null && referenceNumber !== undefined;
+  const hasReferenceNumber = Number.isInteger(referenceNumber) && referenceNumber > 0;
   const persisted = hasReferenceNumber || (id !== null && id !== undefined);
-  // id is retained only for legacy consumers while rollout completes.
+  // A database row ID only indicates persistence; it is not a work reference.
   const reference = hasReferenceNumber
     ? `${prefix}-${String(referenceNumber).padStart(3, "0")}`
     : persisted
-      ? `${prefix}-${id}`
+      ? `${prefix}-???`
       : "NEW";
-  const completeReference = persisted && ticketPublicId
+  const completeReference = hasReferenceNumber && ticketPublicId
     ? `${ticketPublicId}-${reference}`
     : reference;
-  const accessibleLabel = persisted
+  const accessibleLabel = hasReferenceNumber
     ? `${itemName} reference ${completeReference}`
-    : `New ${itemName}; a permanent reference will be assigned after save`;
+    : persisted
+      ? `${itemName} reference unavailable`
+      : `New ${itemName}; a permanent reference will be assigned after save`;
 
   return (
     <span

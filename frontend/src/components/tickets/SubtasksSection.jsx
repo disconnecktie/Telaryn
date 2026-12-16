@@ -86,6 +86,7 @@ function SubtasksSection({
                 <StructureReference
                   ticketPublicId={ticket?.public_id}
                   prefix="ST"
+                  referenceNumber={subtask.reference_number}
                   id={subtask.id}
                   itemName="Subtask"
                 />
@@ -168,6 +169,7 @@ function SubtasksSection({
                 <StructureReference
                   ticketPublicId={ticket?.public_id}
                   prefix="ST"
+                  referenceNumber={subtask.reference_number}
                   id={subtask.id}
                   itemName="Subtask"
                 />
@@ -251,6 +253,7 @@ function SubtasksSection({
               <StructureReference
                   ticketPublicId={ticket?.public_id}
                 prefix="ST"
+                referenceNumber={subtask.reference_number}
                 id={subtask.id}
                 itemName="Subtask"
               />
@@ -292,6 +295,7 @@ function SubtasksSection({
                   <StructureReference
                   ticketPublicId={ticket?.public_id}
                     prefix="ST"
+                    referenceNumber={subtask.reference_number}
                     id={subtask.id}
                     itemName="Subtask"
                   />

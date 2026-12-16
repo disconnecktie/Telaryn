@@ -133,6 +133,7 @@ function AcceptanceCriteriaSection({
                     <StructureReference
                       ticketPublicId={ticket?.public_id}
                       prefix="AC"
+                      referenceNumber={criterion.reference_number}
                       id={criterion.id}
                       itemName="Acceptance criterion"
                     />
@@ -177,6 +178,7 @@ function AcceptanceCriteriaSection({
                     <StructureReference
                       ticketPublicId={ticket?.public_id}
                       prefix="AC"
+                      referenceNumber={criterion.reference_number}
                       id={criterion.id}
                       itemName="Acceptance criterion"
                     />
@@ -233,6 +235,7 @@ function AcceptanceCriteriaSection({
                   <StructureReference
                       ticketPublicId={ticket?.public_id}
                     prefix="AC"
+                    referenceNumber={criterion.reference_number}
                     id={criterion.id}
                     itemName="Acceptance criterion"
                   />
@@ -271,6 +274,7 @@ function AcceptanceCriteriaSection({
                   <StructureReference
                       ticketPublicId={ticket?.public_id}
                     prefix="AC"
+                    referenceNumber={criterion.reference_number}
                     id={criterion.id}
                     itemName="Acceptance criterion"
                   />
