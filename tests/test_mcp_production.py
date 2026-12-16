@@ -51,9 +51,17 @@ def configuration():
     )
 
 
+def make_config(**overrides):
+    values = configuration() | overrides
+    for name in ("session_cookie_secure", "session_cookie_name", "frontend_origins",
+                 "access_request_intake_enabled"):
+        values["ATLAS_" + name.upper()] = values.pop(name)
+    return Settings(_env_file=None, **values)
+
+
 def test_default_off_and_valid_production_configuration():
     assert Settings.model_fields["mcp_production_enabled"].default is False
-    validate_production_config(Settings(_env_file=None, **configuration()))
+    validate_production_config(make_config())
 
 
 @pytest.mark.parametrize("field,value", [
@@ -83,7 +91,7 @@ def test_default_off_and_valid_production_configuration():
     ("database_url", "postgresql+psycopg://synthetic@database.example.test/synthetic?sslmode=verify-full&host=other"),
 ])
 def test_production_configuration_rejects_unsafe_values(field, value):
-    config = Settings(_env_file=None, **(configuration() | {field: value}))
+    config = make_config(**{field: value})
     with pytest.raises(RuntimeError, match="Invalid production MCP listener configuration"):
         validate_production_config(config)
 
@@ -119,8 +127,8 @@ def fixture(monkeypatch):
     with Session(engine) as db:
         db.add(MCPLoginHandoffLimit(id=1))
         encoded = hash_password(PASSWORD)
-        a = User(email="pilot-owner@example.test", display_name="Pilot", password_hash=encoded)
-        b = User(email="pilot-other@example.test", display_name="Other", password_hash=encoded)
+        a = User(email="pilot-owner@example.com", display_name="Pilot", password_hash=encoded)
+        b = User(email="pilot-other@example.com", display_name="Other", password_hash=encoded)
         db.add_all([a, b])
         db.flush()
         w = Workspace(name="Approved synthetic workspace", created_by_user_id=a.id)
@@ -157,7 +165,7 @@ def test_production_mode_full_oauth_and_revocation(fixture):
     assert "Sign in required" in page.text
     handoff = Hidden(page.text).values["handle"]
     login = client.post("/auth/login", headers=BROWSER,
-                        json={"email": "pilot-owner@example.test", "password": PASSWORD})
+                        json={"email": "pilot-owner@example.com", "password": PASSWORD})
     assert login.status_code == 200, login.text
     assert "Secure" in login.headers["set-cookie"] and "HttpOnly" in login.headers["set-cookie"]
     assert "Domain=" not in login.headers["set-cookie"]
@@ -202,7 +210,7 @@ def test_production_mode_full_oauth_and_revocation(fixture):
 
 def test_login_requires_eligible_identity_and_origin(fixture):
     client, factory, _, _ = fixture
-    payload = {"email": "pilot-other@example.test", "password": PASSWORD}
+    payload = {"email": "pilot-other@example.com", "password": PASSWORD}
     assert client.post("/auth/login", headers=BROWSER, json=payload).status_code == 401
     assert client.post("/auth/login", headers=HEADERS, json=payload).status_code == 403
     assert client.cookies.get(PRODUCTION_COOKIE) is None
@@ -226,9 +234,13 @@ def test_production_listener_excludes_normal_routes(fixture, path, method):
 def test_main_application_does_not_activate_production_routes(fixture):
     from app.main import app
 
-    with TestClient(app, base_url=ISSUER) as client:
+    # Do not start the normal app lifespan or its background workers.
+    client = TestClient(app, base_url=ISSUER)
+    try:
         assert client.get("/.well-known/oauth-authorization-server").status_code == 404
         assert client.get("/.well-known/oauth-protected-resource/mcp").status_code == 404
+    finally:
+        client.close()
 
 
 def test_schema_verification_rejects_unversioned_database():

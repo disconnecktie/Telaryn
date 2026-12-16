@@ -15,6 +15,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
+import app.models  # noqa: F401 - register all ORM relationships
 from app.core.config import settings
 from app.core.mcp_production_config import (
     PRODUCTION_APP_MARKER, PRODUCTION_COOKIE, validate_production_config,
