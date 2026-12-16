@@ -91,9 +91,15 @@ request limits. **It does not authenticate the ingress proxy.** Before any
 deployment, demonstrate that only the trusted private ingress can reach the
 dedicated listener, and that it overwrites the scheme header and preserves
 the canonical Host. Direct access via a public platform hostname must fail.
-Use internal TCP readiness/liveness probes only. Confirm TLS, rate limits,
-cache bypass, logging and rollback in the actual environment. Never expose
-the listener port directly or use development flags in production.
+The production entry point binds only to IPv4 loopback (127.0.0.1:8000).
+The trusted tunnel must be a sidecar in the same network namespace, with
+platform ingress disabled and no published port. Do not configure platform
+probes that target the replica network address on port 8000; they cannot
+reach this listener. Verify startup and readiness from the shared namespace
+and monitor the tunnel and external metadata endpoint after approval.
+Confirm TLS, rate limits, cache bypass, logging and rollback in the actual
+environment. Never expose the listener directly or use development flags
+in production.
 
 Remaining gates: production credential maintenance, operational revocation
 and shutdown/re-enable procedure, synthetic PostgreSQL production-mode
@@ -146,3 +152,8 @@ entry point with TLS verify-full. It runs the eleven-tool smoke and revocation
 flow using a distinct fictitious client/issuer and confirms encrypted server
 connections. It never contacts ChatGPT or production infrastructure. This
 does not prove real Azure/Cloudflare origin isolation or edge configuration.
+
+The production-mode CI smoke now models a sidecar sharing the listener's
+network namespace, with no published port, and verifies that an independent
+container on the same Docker network cannot connect to port 8000. This is
+local isolation evidence, not proof of the live Azure deployment.

@@ -185,9 +185,9 @@ def main():
             raise SystemExit("MCP subject revocation failed; keep the listener stopped.") from None
         print(f"MCP subject invalidated; grants marked revoked: {count}.")
         return
-    # The deployment must isolate this port from public/direct-origin access.
-    # TCP probes only; no generic health or application routes are exposed.
-    uvicorn.run(create_production_app(), host="0.0.0.0", port=8000, workers=1,
+    # Only the trusted tunnel sidecar sharing this network namespace may
+    # reach the listener. Disable platform ingress; do not publish this port.
+    uvicorn.run(create_production_app(), host="127.0.0.1", port=8000, workers=1,
                 proxy_headers=False, access_log=False, server_header=False,
                 limit_concurrency=24, timeout_keep_alive=3)
 

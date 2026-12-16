@@ -14,6 +14,7 @@ import secrets
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+PORT = 18765
 HOST = "mcp-test.example.test"
 ISSUER = "https://" + HOST
 CALLBACK = "https://chatgpt.com/connector/oauth/synthetic-ci"
@@ -22,7 +23,7 @@ OWNER = "mcp-fixture-owner@example.com"
 
 
 def request(method, path, *, data=None, headers=None, expected=200):
-    connection = HTTPConnection("127.0.0.1", 18765, timeout=20)
+    connection = HTTPConnection("127.0.0.1", PORT, timeout=20)
     try:
         connection.request(method, path, body=data, headers={
             "Host": HOST, "X-Forwarded-Proto": "https", **(headers or {}),

@@ -44,7 +44,7 @@ done
 export MCP_PRODUCTION_PILOT_PAIRS="$(sql -Atc "SELECT json_build_array(json_build_array(u.id,m.workspace_id)) FROM users u JOIN workspace_memberships m ON m.user_id=u.id WHERE u.email='mcp-fixture-owner@example.com' AND m.role='owner'")"
 export DATABASE_URL="postgresql+psycopg://mcp_fixture:${MCP_FIXTURE_DB_PASSWORD}@mcp-fixture-db:5432/mcp_fixture?sslmode=verify-full&sslrootcert=/tmp/mcp-ci-ca.crt"
 # Do not print connection strings, secrets, or container environment.
-fixture run -d --no-deps --service-ports --name "$listener" \
+fixture run -d --no-deps --name "$listener" \
   -v "$tls/ca.crt:/tmp/mcp-ci-ca.crt:ro" \
   -e DATABASE_URL -e MCP_PRODUCTION_PILOT_PAIRS \
   -e ENVIRONMENT=production -e MCP_PRODUCTION_ENABLED=true \
@@ -58,14 +58,33 @@ fixture run -d --no-deps --service-ports --name "$listener" \
   -e MCP_MAINTENANCE_DEV_ENABLED=false -e MCP_AUDIT_RETENTION_DEV_ENABLED=false \
   -e MCP_OAUTH_ISSUER= -e MCP_OAUTH_CLIENT_ID= -e MCP_OAUTH_REDIRECT_URI= \
   mcp-fixture python -m app.mcp_production
-PYTHONPATH=tests python - <<'PY'
+# Simulate a tunnel sidecar in the same network namespace. No host port is
+# published, and a separate peer on the Docker network must not reach it.
+docker run --rm -i --network "container:$listener" \
+  -v "$PWD/tests:/smoke:ro" -e PYTHONPATH=/smoke -e MCP_CI_LOGIN_PASSWORD \
+  telaryn-mcp-fixture:local python - <<'PY'
 import mcp_fixture_smoke as smoke
+smoke.PORT = 8000
 smoke.HOST = "mcp.example.test"
 smoke.ISSUER = "https://" + smoke.HOST
 smoke.CLIENT = "synthetic-production-ci"
 smoke.CALLBACK = "https://chatgpt.com/connector/oauth/synthetic-production-ci"
 smoke.main()
 PY
+# Check the independent network peer after the successful sidecar request.
+network="$(docker inspect --format '{{range $k, $v := .NetworkSettings.Networks}}{{$k}}{{end}}' "$listener")"
+address="$(docker inspect --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$listener")"
+[[ -n "$network" && -n "$address" ]]
+docker run --rm --network "$network" telaryn-mcp-fixture:local python -c '
+import socket, sys
+try:
+    conn = socket.create_connection((sys.argv[1], 8000), timeout=3)
+except OSError:
+    print("Independent network peer cannot reach production listener.")
+else:
+    conn.close()
+    raise SystemExit("Unexpected direct-origin access.")
+' "$address"
 # At least one live pooled connection must be negotiated over TLS.
 [[ "$(sql -Atc "SELECT count(*) FROM pg_stat_ssl s JOIN pg_stat_activity a USING(pid) WHERE s.ssl AND a.datname='mcp_fixture' AND a.usename='mcp_fixture'")" -ge 1 ]]
 [[ "$(sql -Atc "SELECT count(*) FROM mcp_grants WHERE issuer='https://mcp.example.test' AND revoked_at IS NOT NULL")" == 1 ]]
