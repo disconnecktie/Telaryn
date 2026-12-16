@@ -1665,3 +1665,115 @@ pending. No new application dependency, schema migration, public exposure,
 or automatic activation. Retention approval, dependency remediation if
 needed, OAuth/ingress safeguards and external connector validation remain
 release gates.
+
+
+### TKT-137: isolated external ingress preparation (no public activation)
+
+PR #68 merged at `d0c95da1cbee5ec5e97b314e0e8e4315ade5af98`.
+Owner reported 777 backend and 241 frontend passing tests. All pre- and
+post-merge workflows, including both dependency audits, passed. Audit
+retention remains disabled pending explicit policy approval.
+
+A separate `compose.mcp-fixture.yaml` stack builds the same backend
+image but uses its own named project, database service, volume, private
+bridge network, synthetic owner, one-day secure host-only session cookie,
+and no AI provider. It publishes only `127.0.0.1:18765`, never a public
+interface. No production gateway, standard Compose stack, deployment
+configuration, database or environment file is modified. No existing data
+may be imported. The entry point validates explicit approval, a dedicated
+PostgreSQL host/database/user, unique random database password, exact
+mcp-test-prefixed HTTPS hostname and callback-specific registration.
+Seed requires an empty database; start checks migrated schema and
+synthetic owner/foreign identity and project/ticket counts. The fresh seed
+has eligible, private and foreign records plus child/history data. Only
+the synthetic owner has a login credential; choose a unique password
+interactively, not a production password.
+
+The loopback-only fixture ASGI ingress is not installed in the standard
+application. It requires an exact canonical Host and single HTTPS
+forwarded-proto value and accepts only exact raw reviewed MCP metadata,
+resource, authorization, login, consent, token, revocation and session
+paths/methods. Other application paths, encoded aliases, query strings
+outside authorization and compression are denied. It strips proxy
+identity headers, disables Uvicorn proxy-header trust and access logs,
+and fixes the downstream scheme for this dedicated listener. The
+listener is not a standalone TLS endpoint or proof of authenticated
+tunnel provenance; trust is limited to the same trusted local host,
+Docker binding and verified Cloudflare HTTPS edge. Never bind it to a
+LAN/public interface, share a tunnel with production, or accept HTTP
+from the internet. Ordinary deployment routes are unchanged.
+
+OAuth requests get a process-local 12-request burst and 30/minute
+refill, with separate login burst 3 and refill 6/minute, four concurrent
+OAuth exchanges, 8 KiB body and ten-second body-read bounds. Resource
+requests retain their previously implemented budgets. PostgreSQL
+fixture server settings apply statement/lock/idle transaction timeouts
+to OAuth and ordinary login as well as resource calls; resource pool
+remains isolated. No untrusted IP or token keys, raw credential logs or
+public administrative route. These bounds do not replace edge abuse
+protection, prevent quota starvation, or provide hard total network
+deadlines. The fixture runs one worker/replica. Audit expiration stays off.
+
+#### Local-only validation and later external activation gate
+
+The current OpenAI custom MCP server documentation supports supplied
+static OAuth client credentials. This fixture supports the existing
+pre-registered public client and PKCE S256 only, not DCR, CIMD, client
+secret authentication, refresh tokens, or stable callback mode
+requiring issuer-response validation. Copy the exact callback-specific
+redirect from the new private ChatGPT connection management screen;
+do not guess an ID or relax the callback restriction. The current
+15-minute access-token lifetime requires reauthorization; actual
+ChatGPT compatibility and the need for refresh support are unverified.
+
+Use Docker Desktop/local Docker, an explicitly separate env file outside
+the repository (never the ordinary .env), and a fresh fixture project.
+Set MCP_FIXTURE_APPROVED=yes, MCP_FIXTURE_DB_PASSWORD to a random 64
+hex-character value, MCP_FIXTURE_ISSUER to the approved test hostname
+(e.g. https://mcp-test.example.test for local validation),
+MCP_FIXTURE_CLIENT_ID to a dedicated public ID, and
+MCP_FIXTURE_REDIRECT_URI to the exact callback-specific URL. For CI only,
+the synthetic callback is never contacted. Avoid printing the env file
+or interpolated Compose config. Example commands, from repository root,
+with the actual fixture env-file path substituted:
+
+```
+docker compose --env-file <fixture-env> -f compose.mcp-fixture.yaml config --quiet
+docker compose --env-file <fixture-env> -f compose.mcp-fixture.yaml build mcp-fixture
+docker compose --env-file <fixture-env> -f compose.mcp-fixture.yaml up -d --wait mcp-fixture-db
+docker compose --env-file <fixture-env> -f compose.mcp-fixture.yaml run --rm mcp-fixture python -m app.mcp_external_fixture seed
+docker compose --env-file <fixture-env> -f compose.mcp-fixture.yaml up -d mcp-fixture
+```
+
+Before any public exposure, independently verify the local listener
+only binds loopback, exact host/proto routing, anonymous 401,
+metadata, consent/token/revocation and all read tools. Configure a
+separate named Cloudflare tunnel to http://127.0.0.1:18765 with the
+exact public HTTPS hostname and fallback http_status:404; force HTTPS,
+bypass cache, ensure correct Host and trusted forwarded proto,
+edge rate limits and no request query/body/credential logging.
+Do not require Cloudflare Access browser or service-token authentication
+on ChatGPT protocol endpoints. Verify the edge policy and public behavior
+before authenticating a synthetic account. Keep no other tunnel routes
+and do not connect production. Stop the tunnel and disconnect the
+private plugin first, then explicitly destroy the fixture's volume using
+the same standalone Compose file and env path with down --volumes
+--remove-orphans. Delete fixture env and dedicated DNS/tunnel route.
+Only after synthetic external validation review actual deployment
+artifact vulnerabilities, token lifetime/refresh, audit policy and
+production activation separately.
+
+References:
+- https://developers.openai.com/api/docs/guides/custom-mcp-server
+- https://developers.openai.com/plugins/build/auth
+- https://developers.cloudflare.com/tunnel/get-started/
+- https://developers.cloudflare.com/tunnel/reference/origin-parameters/
+
+Thirty-six expected additional backend cases (813 total) exercise
+allowlist, host/proto, privacy-safe forwarding, rate/body limits, login
+validation and startup configuration. Container CI builds the distinct
+fixture, seeds fresh PostgreSQL with CI-only passwords, and proves the
+actual OAuth handoff/PKCE exchange, all eleven tool calls, privacy
+filtering and revocation through loopback, without following any external
+redirect. Local/CI execution pending; no Cloudflare changes, actual
+ChatGPT registration, public exposure, dependency or schema migration.
