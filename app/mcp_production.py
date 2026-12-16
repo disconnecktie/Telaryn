@@ -15,6 +15,7 @@ from alembic.script import ScriptDirectory
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 import app.models  # noqa: F401 - register all ORM relationships
@@ -51,12 +52,48 @@ def verify_current_schema(factory):
         raise RuntimeError("Production MCP database is unavailable or migrations are not current.") from None
 
 
+def verify_runtime_boundary(factory):
+    """Fail closed if the dedicated production connection is not restricted."""
+    try:
+        with factory() as db:
+            valid = db.scalar(text("""
+                SELECT current_user = 'telaryn_mcp_runtime'
+                    AND NOT r.rolsuper AND NOT r.rolbypassrls
+                    AND NOT r.rolcreaterole AND NOT r.rolcreatedb
+                    AND NOT r.rolreplication
+                    AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+                    AND row_security_active('public.auth_sessions')
+                    AND NOT has_schema_privilege(current_user, 'public', 'CREATE')
+                    AND NOT has_database_privilege(current_user, current_database(), 'CREATE')
+                    AND NOT has_any_column_privilege(current_user, 'public.projects', 'INSERT,UPDATE')
+                    AND NOT has_any_column_privilege(current_user, 'public.tickets', 'INSERT,UPDATE')
+                    AND NOT has_table_privilege(current_user, 'public.projects', 'DELETE,TRUNCATE')
+                    AND NOT has_table_privilege(current_user, 'public.tickets', 'DELETE,TRUNCATE')
+                    AND NOT has_column_privilege(current_user, 'public.users', 'password_hash', 'UPDATE')
+                    AND NOT has_column_privilege(current_user, 'public.auth_sessions', 'token_hash', 'UPDATE')
+                    AND NOT has_table_privilege(current_user, 'public.auth_sessions', 'DELETE,TRUNCATE')
+                    AND EXISTS (
+                        SELECT 1 FROM pg_policies WHERE schemaname = 'public'
+                          AND tablename = 'auth_sessions'
+                          AND policyname = 'telaryn_mcp_session_boundary'
+                          AND permissive = 'RESTRICTIVE'
+                          AND 'telaryn_mcp_runtime' = ANY(roles)
+                    )
+                FROM pg_roles r WHERE r.rolname = current_user
+            """))
+        if valid is not True:
+            raise RuntimeError()
+    except Exception:
+        raise RuntimeError("Production MCP database role or session boundary is unsafe.") from None
+
+
 @asynccontextmanager
 async def lifespan(app):
     validate_production_config(settings)
     configured_registration(app)
     with mcp_session_factory(SessionLocal) as factory:
         verify_current_schema(factory)
+        verify_runtime_boundary(factory)
         app.state.oauth_session_factory = factory
         try:
             async with mcp_transport_lifespan(app):
@@ -179,6 +216,7 @@ def main():
         try:
             with mcp_session_factory(SessionLocal) as factory:
                 verify_current_schema(factory)
+                verify_runtime_boundary(factory)
                 count = revoke_subject_offline(factory, user_id=args.user_id,
                                                listener_stopped=args.confirm_listener_stopped)
         except Exception:

@@ -124,6 +124,7 @@ def fixture(monkeypatch):
     # The HTTP flow uses synthetic SQLite rows. PostgreSQL/TLS migration
     # alignment is a separate deployment gate, not claimed by these tests.
     monkeypatch.setattr(production, "verify_current_schema", lambda _factory: None)
+    monkeypatch.setattr(production, "verify_runtime_boundary", lambda _factory: None)
     with Session(engine) as db:
         db.add(MCPLoginHandoffLimit(id=1))
         encoded = hash_password(PASSWORD)
@@ -286,3 +287,31 @@ def test_offline_revocation_is_durable_and_subject_scoped(fixture, monkeypatch):
         assert require_auth_context(session_token=ordinary, db=db).user.id == user_id
         event = db.scalar(select(MCPSecurityEvent).where(MCPSecurityEvent.event == "subject_invalidated"))
         assert event.subject_user_id == user_id and event.affected_count == 1
+
+
+def test_mcp_digest_namespace_cannot_be_used_as_ordinary_session(fixture):
+    from app.services.auth import digest_mcp_browser_token, digest_session_token
+
+    _, factory, (user_id, workspace_id, _, _), ordinary = fixture
+    with factory() as db:
+        user = db.get(User, user_id)
+        session, token = create_auth_session(db, user, workspace_id=workspace_id, mcp_browser=True)
+        assert session.token_hash == digest_mcp_browser_token(token)
+        assert session.token_hash.startswith("mcp:") and len(session.token_hash) == 47
+        # Simulate a forged row whose digest is computed from an ordinary raw
+        # token. Even a legacy ordinary lookup only uses the 64-char hex digest.
+        session.token_hash = digest_mcp_browser_token("ordinary-forged-token")
+        db.commit()
+        assert session.token_hash != digest_session_token("ordinary-forged-token")
+        with pytest.raises(HTTPException):
+            require_auth_context(session_token="ordinary-forged-token", db=db)
+        assert require_auth_context(session_token=ordinary, db=db).user.id == user_id
+
+
+def test_runtime_boundary_rejects_non_postgresql_database():
+    engine = create_engine("sqlite://")
+    try:
+        with pytest.raises(RuntimeError, match="database role or session boundary is unsafe"):
+            production.verify_runtime_boundary(sessionmaker(bind=engine))
+    finally:
+        engine.dispose()
