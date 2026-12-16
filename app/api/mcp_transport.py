@@ -1,4 +1,4 @@
-"""Default-off, development-only MCP Streamable HTTP protocol boundary.
+"""Default-off MCP Streamable HTTP protocol boundary.
 
 The official SDK owns JSON-RPC negotiation and the stateless transport.
 Only explicitly registered Telaryn read tools are exposed; no prompts or resources.
@@ -25,6 +25,7 @@ from starlette.routing import Route
 from app.api.mcp_oauth import _headers, _registration, configured_registration
 from app.api.mcp_read_tools import AttributedAccessToken, TelarynReadMCP, TOOL_BY_NAME
 from app.core.config import settings
+from app.core.mcp_production_config import is_production_mcp_app, production_mcp_enabled
 from app.db.session import SessionLocal
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
 from app.services.mcp_grants import MCPBinding, TOKEN_PATTERN, verify_mcp_transport_attribution
@@ -79,7 +80,9 @@ class TransportRuntime:
     request_budget: TokenBudget
 
 
-def transport_enabled():
+def transport_enabled(app=None):
+    if is_production_mcp_app(app):
+        return production_mcp_enabled(app)
     return (settings.environment == "development" and settings.mcp_transport_dev_enabled
             and settings.mcp_oauth_dev_enabled)
 
@@ -87,11 +90,11 @@ def transport_enabled():
 @asynccontextmanager
 async def mcp_transport_lifespan(app):
     app.state.mcp_transport = None
-    if not transport_enabled():
+    if not transport_enabled(app):
         yield
         return
     try:
-        binding = configured_registration().binding
+        binding = configured_registration(app).binding
     except HTTPException:
         yield
         return
@@ -204,7 +207,7 @@ class MCPResourceEndpoint:
         request = Request(scope, receive)
         runtime = getattr(scope["app"].state, "mcp_transport", None)
         try:
-            if not transport_enabled() or runtime is None:
+            if not transport_enabled(scope["app"]) or runtime is None:
                 raise HTTPException(404)
             registration = _registration(request)
             if registration.binding != runtime.binding:

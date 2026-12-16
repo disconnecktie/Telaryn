@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from hashlib import sha256
 import secrets
+import re
 
 from fastapi import Cookie, Depends, HTTPException, status
 from pwdlib import PasswordHash
@@ -22,6 +23,8 @@ from app.models.workspace_membership import WorkspaceMembership
 
 
 password_hash = PasswordHash.recommended()
+MCP_BROWSER_PREFIX = "mcp_browser_"
+MCP_BROWSER_PATTERN = re.compile(r"mcp_browser_[A-Za-z0-9_-]{64}")
 
 
 def utcnow() -> datetime:
@@ -48,13 +51,17 @@ class AuthContext:
     session: AuthSession
 
 
-def create_auth_session(db: Session, user: User, *, workspace_id: int | None = None) -> tuple[AuthSession, str]:
+def create_auth_session(db: Session, user: User, *, workspace_id: int | None = None,
+                        mcp_browser: bool = False) -> tuple[AuthSession, str]:
     raw_token = secrets.token_urlsafe(48)
+    if mcp_browser:
+        raw_token = MCP_BROWSER_PREFIX + raw_token
     session = AuthSession(
         user_id=user.id,
         workspace_id=workspace_id,
         token_hash=digest_session_token(raw_token),
-        expires_at=utc_now() + timedelta(days=settings.session_lifetime_days),
+        expires_at=utc_now() + (timedelta(minutes=10) if mcp_browser
+                                else timedelta(days=settings.session_lifetime_days)),
     )
     db.add(session)
     db.flush()
@@ -70,11 +77,22 @@ def require_auth_context(
     session_token: str | None = Cookie(default=None, alias=settings.session_cookie_name),
     db: Session = Depends(get_db),
 ) -> AuthContext:
+    return _resolve_auth_context(session_token, db, mcp_browser=False)
+
+
+def require_mcp_browser_context(*, session_token: str | None, db: Session) -> AuthContext:
+    """Accept only short-lived MCP consent browser credentials."""
+    return _resolve_auth_context(session_token, db, mcp_browser=True)
+
+
+def _resolve_auth_context(session_token, db, *, mcp_browser):
     unauthorized = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Authentication required.",
     )
-    if not session_token:
+    if (not isinstance(session_token, str) or not session_token
+            or (mcp_browser and not MCP_BROWSER_PATTERN.fullmatch(session_token))
+            or (not mcp_browser and session_token.startswith(MCP_BROWSER_PREFIX))):
         raise unauthorized
     session = db.scalar(
         select(AuthSession).where(
@@ -86,6 +104,8 @@ def require_auth_context(
     if session is None or session.user.account_status != "active":
         raise unauthorized
     membership_query = select(WorkspaceMembership).where(WorkspaceMembership.user_id == session.user_id)
+    if mcp_browser and session.workspace_id is None:
+        raise unauthorized
     if session.workspace_id is not None:
         membership_query = membership_query.where(WorkspaceMembership.workspace_id == session.workspace_id)
     membership = db.scalar(membership_query.order_by(WorkspaceMembership.id))

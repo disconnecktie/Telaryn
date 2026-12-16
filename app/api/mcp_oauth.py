@@ -1,9 +1,8 @@
-"""Development-only HTTP adapter for the internal MCP consent/code services.
+"""Default-off OAuth adapter for internal MCP consent/code services.
 
-This is a bounded integration fixture, NOT an externally approved OAuth
-server. No MCP resource endpoint, refresh or dynamic registration.
-Require a real Telaryn browser session before consent. Keep
-disabled in deployed environments until protocol and ingress review.
+Development and dedicated production listeners have independent activation
+gates and registration. No refresh or dynamic registration is implemented.
+Production deployment still requires separate operational approval.
 """
 from __future__ import annotations
 
@@ -19,10 +18,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
+from app.core.mcp_production_config import (
+    is_production_mcp_app, production_mcp_enabled, validate_production_config,
+)
 from app.core.time import utc_now
 from app.db.session import get_db
 from app.models.mcp_consent import MCPConsent
-from app.services.auth import require_auth_context
+from app.services.auth import require_auth_context, require_mcp_browser_context
 from app.services.mcp_authorization import MCPAccessDenied, READ_SCOPES
 from app.services.mcp_codes import CHALLENGE_PATTERN, MCPCodeRegistration, MCPCodeReplay, exchange_mcp_code
 from app.services.mcp_oauth_protocol import validate_authorization, validate_token, validate_revocation_client
@@ -49,8 +51,20 @@ def _origin(url):
     return f"{parts.scheme}://{parts.netloc}"
 
 
-def configured_registration():
-    """Resolve only trusted, explicitly enabled development configuration."""
+def configured_registration(app=None):
+    """Resolve trusted registration only within its explicitly enabled listener."""
+    if is_production_mcp_app(app):
+        if not production_mcp_enabled(app):
+            raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
+        try:
+            validate_production_config(settings)
+            issuer = settings.mcp_production_issuer
+            return MCPCodeRegistration(
+                MCPBinding(issuer, settings.mcp_production_client_id, issuer + "/mcp"),
+                settings.mcp_production_redirect_uri,
+            )
+        except (RuntimeError, TypeError, ValueError):
+            raise HTTPException(status_code=404, detail="Not found.", headers=_headers()) from None
     if not settings.mcp_oauth_dev_enabled or settings.environment != "development":
         raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
     try:
@@ -79,7 +93,7 @@ def configured_registration():
 
 def _registration(request: Request):
     """Fail closed on noncanonical request scheme or Host."""
-    registration = configured_registration()
+    registration = configured_registration(request.app)
     if (request.url.scheme != "https"
             or request.headers.getlist("host") != [urlsplit(registration.binding.issuer).netloc]):
         raise HTTPException(status_code=404, detail="Not found.", headers=_headers())
@@ -136,9 +150,9 @@ async def _form(request: Request):
 
 
 def _browser(request, db):
-    return require_auth_context(
-        session_token=request.cookies.get(settings.session_cookie_name), db=db
-    )
+    resolver = (require_mcp_browser_context if is_production_mcp_app(request.app)
+                else require_auth_context)
+    return resolver(session_token=request.cookies.get(settings.session_cookie_name), db=db)
 
 
 def _consent_page(started, registration):
@@ -161,7 +175,7 @@ body {{font:16px system-ui,sans-serif;max-width:40rem;margin:3rem auto;padding:1
 label {{display:block;margin:.8rem 0}} button {{font:inherit;padding:.5rem 1rem}}
 fieldset {{margin:1rem 0}} form {{margin:1rem 0}} code {{overflow-wrap:anywhere}}
 </style></head><body><main><h1>Connect to Telaryn</h1>
-<p>Development authorization request. Registered client: <code>{escape(view.client_id)}</code></p>
+<p>{'Production' if settings.environment == 'production' else 'Development'} authorization request. Registered client: <code>{escape(view.client_id)}</code></p>
 <p>Resource: <code>{escape(view.resource)}</code></p>
 <h2>Requested permissions</h2><ul>{permissions}</ul>
 <p>Read-only access. No modification or deletion permissions.</p>
@@ -224,7 +238,7 @@ def _login_page(started):
 body {{font:16px system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:1rem}}
 label {{display:block;margin:.8rem 0}} input {{display:block;font:inherit}}
 button {{font:inherit;padding:.5rem 1rem}} </style></head><body><main>
-<h1>Sign in required</h1><p>Sign in to Telaryn to continue this development connection.
+<h1>Sign in required</h1><p>Sign in to Telaryn to continue this read-only connection.
 You will choose a workspace on the next page.</p>
 <form id="login" method="post" action="/auth/login">
 <label>Email <input id="email" type="email" autocomplete="username" maxlength="320" required></label>

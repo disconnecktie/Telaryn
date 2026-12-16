@@ -53,3 +53,49 @@ Review reactivation and rollback semantics before enabling production.
   users/workspaces, allowlist removal, expiry, revocation, audit and rollback.
 - Obtain separate owner approval before any production routing, migration or
   data access. Writes remain out of scope.
+
+
+## Dedicated production listener candidate
+
+The normal Telaryn ASGI app cannot activate production MCP even if the
+production flag is present. The dedicated `python -m app.mcp_production`
+entry point alone installs the production application marker, minimal OAuth
+routes, a restricted login route and the read-only MCP transport. It has no
+normal API, documentation, reload, health, or AI review endpoints or workers.
+The default container entry point is unchanged. No listener is deployed by
+this source change.
+
+Separate production configuration (all values are operator-owned, not checked
+in): `MCP_PRODUCTION_ENABLED` (default false), `MCP_PRODUCTION_ISSUER`
+(canonical HTTPS mcp subdomain), `MCP_PRODUCTION_CLIENT_ID`,
+`MCP_PRODUCTION_REDIRECT_URI` (exact callback-specific ChatGPT URI) and
+`MCP_PRODUCTION_PILOT_PAIRS`. Require environment production, all development
+MCP flags and registration fields off/empty, secure host-only
+`__Host-telaryn_mcp_session` cookie, frontend origin exactly the issuer,
+local auth, no AI provider/key or access request intake, and
+PostgreSQL/psycopg with TLS hostname verification (sslmode=verify-full).
+The browser consent session uses a distinct token namespace and ten-minute
+expiry; normal browser authentication rejects it, and consent rejects normal
+browser tokens. Login only issues a session for a currently eligible owner.
+Workspace consent remains explicit.
+
+Startup verifies current migration heads using a bounded OAuth database pool.
+The resource transport has its own existing bounded pool. Both have four
+connections maximum, no overflow and SQL timeouts. One worker/replica for
+the pilot. OAuth ingress reuses the fixture limits and excludes the normal
+session endpoint. Access logging is disabled in the entry point; deployment
+must also suppress sensitive ingress, exception and database telemetry.
+
+The wrapper checks exact host, HTTPS forwarding marker, method, raw path and
+request limits. **It does not authenticate the ingress proxy.** Before any
+deployment, demonstrate that only the trusted private ingress can reach the
+dedicated listener, and that it overwrites the scheme header and preserves
+the canonical Host. Direct access via a public platform hostname must fail.
+Use internal TCP readiness/liveness probes only. Confirm TLS, rate limits,
+cache bypass, logging and rollback in the actual environment. Never expose
+the listener port directly or use development flags in production.
+
+Remaining gates: production credential maintenance, operational revocation
+and shutdown/re-enable procedure, synthetic PostgreSQL production-mode
+end-to-end testing (with verified TLS), actual deployment configuration and
+explicit owner approval. This PR does not activate production.
