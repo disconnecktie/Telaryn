@@ -262,3 +262,45 @@ def test_consent_migration_is_additive(tmp_path, monkeypatch):
             assert db.scalar(select(func.count()).select_from(MCPConsent)) == 0
     finally:
         engine.dispose()
+
+
+def test_production_consent_filters_pilot_pairs_and_rechecks_decision(subject, monkeypatch):
+    from app.core.config import settings
+
+    db, auth, _, outsider, alpha, bravo, _, _ = subject
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ((auth.user.id, alpha),))
+    with pytest.raises(MCPAccessDenied):
+        begin(db, outsider)
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(MCPConsent)) == 0
+    started = begin(db, auth)
+    db.commit()
+    assert [w.id for w in started.view.workspaces] == [alpha]
+    with pytest.raises(MCPAccessDenied):
+        decide(db, auth, started, decision="approve", workspace_id=bravo)
+    db.rollback()
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ())
+    assert read_mcp_consent(db, auth=auth, registration=REGISTRATION,
+                            handle=started.handle).workspaces == ()
+    with pytest.raises(MCPAccessDenied):
+        decide(db, auth, started, decision="approve", workspace_id=alpha)
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(Code)) == 0
+
+
+def test_production_code_exchange_rechecks_pilot_eligibility(subject, monkeypatch):
+    from app.core.config import settings
+    from app.models.mcp_grant import MCPGrant
+
+    db, auth, _, _, alpha, *_ = subject
+    monkeypatch.setattr(settings, "environment", "production")
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ((auth.user.id, alpha),))
+    started = begin(db, auth)
+    result = decide(db, auth, started, decision="approve", workspace_id=alpha)
+    db.commit()
+    monkeypatch.setattr(settings, "mcp_production_pilot_pairs", ())
+    with pytest.raises(MCPAccessDenied):
+        exchange_mcp_code(db, code=result.code, code_verifier=VERIFIER, **REQUEST)
+    db.rollback()
+    assert db.scalar(select(func.count()).select_from(MCPGrant)) == 0

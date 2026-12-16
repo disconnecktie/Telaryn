@@ -35,3 +35,21 @@ def test_invalid_feedback_reviewer_configuration_fails_closed(monkeypatch, value
     monkeypatch.setenv("ATLAS_FEEDBACK_REVIEWER_IDS", value)
     with pytest.raises((ValidationError, SettingsError)):
         Settings(_env_file=None)
+
+
+def test_mcp_production_pilot_pairs_are_default_empty_and_exact(monkeypatch):
+    monkeypatch.delenv("MCP_PRODUCTION_PILOT_PAIRS", raising=False)
+    assert Settings(_env_file=None).mcp_production_pilot_pairs == ()
+    monkeypatch.setenv("MCP_PRODUCTION_PILOT_PAIRS", "[[2,17],[4,19]]")
+    assert Settings(_env_file=None).mcp_production_pilot_pairs == ((2, 17), (4, 19))
+
+
+@pytest.mark.parametrize("value", [
+    "not-json", "[[0,1]]", "[[1,-2]]", "[[true,1]]",
+    '[["2",1]]', "[[1,1.0]]", "[[1]]", "[[1,2,3]]", "[1,2]",
+    "null", "[" + ",".join("[1,2]" for _ in range(17)) + "]",
+])
+def test_invalid_mcp_production_pilot_configuration_fails_closed(monkeypatch, value):
+    monkeypatch.setenv("MCP_PRODUCTION_PILOT_PAIRS", value)
+    with pytest.raises((ValidationError, SettingsError)):
+        Settings(_env_file=None)

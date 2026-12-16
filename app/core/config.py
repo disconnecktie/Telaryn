@@ -1,9 +1,12 @@
 """Environment-backed settings for persistence and optional AI providers."""
 
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import AliasChoices, Field, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+PilotId = Annotated[int, Field(strict=True, gt=0)]
 
 
 class Settings(BaseSettings):
@@ -100,6 +103,12 @@ class Settings(BaseSettings):
     mcp_oauth_issuer: str = ""
     mcp_oauth_client_id: str = ""
     mcp_oauth_redirect_uri: str = ""
+
+    # Eligibility only: this does not activate any production HTTP route.
+    # Exact pairs prevent a cross-product of independently allowed IDs.
+    mcp_production_pilot_pairs: tuple[tuple[PilotId, PilotId], ...] = Field(
+        default=(), max_length=16,
+    )
 
     # Independent development-only maintenance gate. No public API.
     mcp_maintenance_dev_enabled: bool = False
