@@ -5,11 +5,15 @@ reachable only from the local tunnel process. Cloudflare terminates HTTPS;
 the wrapper checks the canonical host/proto and ignores all other proxy
 identity headers. This is not a general trusted-proxy middleware.
 """
+import json
+
 import anyio
+from pydantic import ValidationError
 from starlette.datastructures import MutableHeaders
 from starlette.requests import ClientDisconnect, Request
 from starlette.responses import JSONResponse
 
+from app.schemas.auth import LoginRequest
 from app.services.mcp_resource_limits import TokenBudget
 
 OAUTH_ROUTES = {
@@ -126,8 +130,19 @@ class FixtureIngress:
                 return await failure(400)(scope, receive, send)
             if method != "POST" and body:
                 return await failure(400)(scope, receive, send)
-            if path == "/auth/login" and values(b"content-type") != [b"application/json"]:
-                return await failure(400)(scope, receive, send)
+            if path == "/auth/login":
+                # Do not let default validation errors reflect submitted
+                # passwords or unexpected fields to the browser.
+                if values(b"content-type") != [b"application/json"]:
+                    return await failure(400)(scope, receive, send)
+                try:
+                    payload = json.loads(body)
+                    if (type(payload) is not dict or set(payload) != {"email", "password"}
+                            or any(type(value) is not str for value in payload.values())):
+                        raise ValueError()
+                    LoginRequest.model_validate(payload)
+                except (ValueError, UnicodeError, ValidationError, RecursionError):
+                    return await failure(400)(scope, receive, send)
             delivered = False
 
             async def replay():
