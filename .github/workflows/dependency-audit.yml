@@ -1,0 +1,61 @@
+name: Telaryn Dependency Vulnerability Audit
+
+on:
+  pull_request:
+  push:
+    branches:
+      - release/source-candidate
+  schedule:
+    - cron: "24 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telaryn-dependency-audit-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  python-runtime:
+    name: Python runtime vulnerability audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Resolve runtime dependencies in an isolated environment
+        run: |
+          python -m venv "$RUNNER_TEMP/telaryn-runtime"
+          "$RUNNER_TEMP/telaryn-runtime/bin/python" -m pip install --disable-pip-version-check --upgrade pip
+          "$RUNNER_TEMP/telaryn-runtime/bin/python" -m pip install --disable-pip-version-check -r requirements.txt
+          "$RUNNER_TEMP/telaryn-runtime/bin/python" -m pip check
+      - name: Install pinned scanner separately
+        run: |
+          python -m venv "$RUNNER_TEMP/telaryn-auditor"
+          "$RUNNER_TEMP/telaryn-auditor/bin/python" -m pip install --disable-pip-version-check pip-audit==2.10.1
+      - name: Audit all resolved runtime packages
+        run: |
+          runtime_site="$("$RUNNER_TEMP/telaryn-runtime/bin/python" -c 'import sysconfig; print(sysconfig.get_path("purelib"))')"
+          "$RUNNER_TEMP/telaryn-auditor/bin/python" -m pip_audit --path "$runtime_site" --strict --progress-spinner off --aliases on --vulnerability-service osv
+
+  frontend-lock:
+    name: Frontend dependency vulnerability audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Audit locked production and development dependencies
+        run: npm audit --package-lock-only --include=dev --audit-level=high --audit=true

@@ -300,10 +300,11 @@ def verify_mcp_maintenance(email: str) -> None:
     from app.models.mcp_grant import MCPGrant
     from app.models.mcp_login_handoff import MCPLoginHandoff
     from app.models.mcp_maintenance_state import MCPMaintenanceState
+    from app.models.mcp_security_event import MCPSecurityEvent
     from app.services.mcp_authorization import READ_SCOPES
     from app.services.mcp_grants import MCPBinding, issue_mcp_grant
     from app.services.mcp_maintenance_worker import _run_due_batch
-    from app.services.mcp_retention import RETENTION_GRACE
+    from app.services.mcp_retention import RETENTION_GRACE, TOOL_AUDIT_RETENTION
 
     binding = MCPBinding("https://auth.example.test/", "postgres-maintenance-test",
                          "https://mcp.example.test/mcp")
@@ -323,11 +324,19 @@ def verify_mcp_maintenance(email: str) -> None:
         db.add(handoff)
         db.flush()
         handoff_id = handoff.id
+        old_audit = MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                     subject_user_id=user.id, affected_count=1,
+                                     created_at=utc_now() - TOOL_AUDIT_RETENTION - timedelta(days=1))
+        recent_audit = MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                        subject_user_id=user.id, affected_count=1, created_at=utc_now())
+        db.add_all([old_audit, recent_audit])
+        db.flush()
+        old_audit_id, recent_audit_id = old_audit.id, recent_audit.id
         db.commit()
 
     def tick(_):
         with SessionLocal() as db:
-            result = _run_due_batch(db, interval_seconds=60, batch_size=100)
+            result = _run_due_batch(db, interval_seconds=60, batch_size=100, expire_audit=True)
             db.commit()
             return result
 
@@ -337,7 +346,10 @@ def verify_mcp_maintenance(email: str) -> None:
     require(len(completed) == 1, "Multiple PostgreSQL maintenance workers claimed the same tick.")
     require(completed[0].credentials.grants == 1 and completed[0].handoffs == 1,
             "PostgreSQL maintenance did not remove the expected expired artifacts.")
+    require(completed[0].audit_events == 1, "PostgreSQL audit expiration count mismatch.")
     with SessionLocal() as db:
+        require(db.get(MCPSecurityEvent, old_audit_id) is None and db.get(MCPSecurityEvent, recent_audit_id) is not None,
+                "PostgreSQL audit expiration did not preserve recent records.")
         require(db.get(MCPGrant, grant_id) is None and db.get(MCPLoginHandoff, handoff_id) is None,
                 "PostgreSQL maintenance deletion did not persist.")
         require(db.get(MCPMaintenanceState, 1).next_due_at > utc_now(),

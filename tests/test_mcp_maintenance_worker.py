@@ -41,6 +41,7 @@ def store(tmp_path, monkeypatch):
     monkeypatch.setattr(worker, "SessionLocal", sessions)
     monkeypatch.setattr(worker.settings, "environment", "development")
     monkeypatch.setattr(worker.settings, "mcp_maintenance_dev_enabled", True)
+    monkeypatch.setattr(worker.settings, "mcp_audit_retention_dev_enabled", False)
     monkeypatch.setattr(worker.settings, "mcp_maintenance_interval_seconds", 60)
     monkeypatch.setattr(worker.settings, "mcp_maintenance_batch_size", 1)
     try:
@@ -223,3 +224,57 @@ def test_maintenance_migration_roundtrip(tmp_path, monkeypatch):
             assert db.get(MCPMaintenanceState, 1).last_user_id == 0
     finally:
         engine.dispose()
+
+
+def test_audit_expiration_is_separate_opt_in(store, monkeypatch):
+    sessions, clock, ids = store
+    with sessions() as db:
+        db.add(MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                subject_user_id=ids[0], affected_count=1,
+                                created_at=clock[0] - timedelta(days=91)))
+        db.commit()
+    assert worker.run_maintenance_tick().audit_events == 0
+    with sessions() as db:
+        assert count(db, MCPSecurityEvent, MCPSecurityEvent.event == "read_tool") == 1
+    monkeypatch.setattr(worker.settings, "mcp_audit_retention_dev_enabled", True)
+    clock[0] += timedelta(seconds=60)
+    assert worker.run_maintenance_tick().audit_events == 1
+    with sessions() as db:
+        assert count(db, MCPSecurityEvent, MCPSecurityEvent.event == "read_tool") == 0
+
+
+def test_audit_cleanup_rolls_back_with_maintenance(store, monkeypatch):
+    sessions, clock, ids = store
+    monkeypatch.setattr(worker.settings, "mcp_audit_retention_dev_enabled", True)
+    with sessions() as db:
+        db.add(MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                subject_user_id=ids[0], affected_count=1,
+                                created_at=clock[0] - timedelta(days=91)))
+        db.commit()
+    original = worker.cleanup_mcp_security_events
+
+    def fail_after_delete(db):
+        assert original(db) == 1
+        raise RuntimeError("synthetic rollback")
+
+    monkeypatch.setattr(worker, "cleanup_mcp_security_events", fail_after_delete)
+    with pytest.raises(RuntimeError, match="synthetic rollback"):
+        worker.run_maintenance_tick()
+    with sessions() as db:
+        assert count(db, MCPSecurityEvent, MCPSecurityEvent.event == "read_tool") == 1
+        assert count(db, MCPGrant) == 6
+        assert db.get(MCPMaintenanceState, 1).next_due_at == clock[0]
+
+
+def test_concurrent_audit_expiration_claimed_once(store, monkeypatch):
+    sessions, clock, ids = store
+    monkeypatch.setattr(worker.settings, "mcp_audit_retention_dev_enabled", True)
+    with sessions() as db:
+        db.add(MCPSecurityEvent(event="read_tool", actor_kind="public_client",
+                                subject_user_id=ids[0], affected_count=1,
+                                created_at=clock[0] - timedelta(days=91)))
+        db.commit()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: worker.run_maintenance_tick(), range(2)))
+    completed = [result for result in results if result is not None]
+    assert len(completed) == 1 and completed[0].audit_events == 1

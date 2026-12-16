@@ -1601,3 +1601,67 @@ configuration or production activation. Audit retention/storage policy,
 dependency vulnerability review, OAuth/ingress protections and external
 client/deployment compatibility remain release gates. Escalate to a shared
 limiter only when multiple replicas or measured demand justify it.
+
+
+### TKT-137: audit expiration and dependency review
+
+PR #67 merged at `8cf4480a4b6ac8c35a0b1c8d91d196b34f3d0b14`.
+Owner-reported regression: 767 passing tests. Both post-merge workflows passed.
+
+The proposed development-fixture audit policy retains known read-tool events
+for 90 days and known credential/authorization lifecycle events for 365 days.
+Exact cutoff timestamps, recent events and unrecognized event categories
+remain untouched. Existing expired credential cleanup remains separate.
+Audit expiration is independently default-off and requires both
+`MCP_MAINTENANCE_DEV_ENABLED=true` and
+`MCP_AUDIT_RETENTION_DEV_ENABLED=true` in development. Do not enable
+until the owner approves the policy and any preservation/incident/legal
+hold requirements are resolved. Disabling the retention flag stops future
+expiration ticks (an in-flight transaction may complete). There is no
+request-controlled deletion or retention duration.
+
+The existing maintenance worker claims its persistent schedule row and
+deletes at most 500 eligible audit rows oldest-first per tick in the same
+transaction as other maintenance. Selection and deletion apply the cutoff;
+rollback restores rows and schedule together. No separate worker, schema
+migration or recursive audit event per deletion. After commit, operational
+diagnostics record only the aggregate number expired. This is a bounded
+cleanup workload, not a hard database size limit or backup purge. At the
+default one-minute cadence it can remove up to 720,000 eligible rows per
+day, subject to availability and workload. A single-process tool rate
+budget permits at most approximately 172,800 accepted resource requests
+per day sustained (not all create audits). Monitor row counts, storage,
+cleanup backlog and failures before changing capacity. Backups and
+external log retention require their own approved lifecycle policy.
+Unknown event types require explicit classification before expiration.
+
+An independent GitHub workflow runs Python runtime and frontend dependency
+advisory scans on pull requests, source-candidate pushes, weekly on the
+default branch and manual dispatch. The Python scan resolves the runtime
+requirements on Linux/Python 3.12, checks dependency consistency, and
+uses a separately installed pinned PyPA pip-audit 2.10.1 against OSV,
+including resolved transitive dependencies. It fails on known findings
+or audit errors; no automatic upgrades or ignored advisory IDs. Frontend
+npm audit uses the committed lockfile, including development dependencies;
+high/critical findings fail the job and lower severities remain reviewable.
+The scanner is CI-only, with read-only repository permissions and no
+persisted checkout credentials. Review actual reports, skipped packages,
+advisories, affected versions and remediation before external activation;
+a green scan is not a guarantee of zero vulnerabilities. No OS image,
+container base, runtime deployment artifact, experimental POC or separate
+browser-test dependency scan is claimed. Actual deployment dependencies
+must be checked at release. If a vulnerability requires an exception,
+document applicability, mitigation, owner and expiry explicitly; no
+blanket suppression. Configure required checks before external exposure
+where repository branch protection permits. Weekly failures need owner
+review even when no source changes occur.
+
+Ten expected new backend cases (777 total) cover cutoff boundaries,
+unknown events, bounded oldest-first batches, invalid parameters,
+separate opt-in, transaction rollback and concurrent worker coordination.
+PostgreSQL verification exercises audit expiration in the existing
+maintenance claim. Local execution, CI and advisory results remain
+pending. No new application dependency, schema migration, public exposure,
+or automatic activation. Retention approval, dependency remediation if
+needed, OAuth/ingress safeguards and external connector validation remain
+release gates.

@@ -23,6 +23,7 @@ from app.models.user import User
 from app.services.mcp_login_handoff import MAX_HANDOFFS
 from app.services.mcp_retention import (
     MCPCleanupResult, MAX_BATCH_SIZE, RETENTION_GRACE, cleanup_mcp_credentials,
+    cleanup_mcp_security_events,
 )
 
 
@@ -30,6 +31,7 @@ from app.services.mcp_retention import (
 class MaintenanceResult:
     credentials: MCPCleanupResult
     handoffs: int
+    audit_events: int = 0
 
 
 def maintenance_enabled():
@@ -62,14 +64,15 @@ def _candidate(db, cursor, cutoff):
     return candidate if candidate is not None else db.scalar(query.order_by(User.id).limit(1))
 
 
-def _run_due_batch(db: Session, *, interval_seconds: int, batch_size: int) -> MaintenanceResult | None:
+def _run_due_batch(db: Session, *, interval_seconds: int, batch_size: int,
+                   expire_audit: bool = False) -> MaintenanceResult | None:
     """Trusted internal primitive. Caller MUST commit or roll back.
 
     The schedule row is locked through the whole batch. No lease can
     expire while another worker is still deleting data. Rollback releases
     the claim and restores the cursor, deletions and audit writes together.
     """
-    if (type(interval_seconds) is not int or not 10 <= interval_seconds <= 3600
+    if (type(expire_audit) is not bool or type(interval_seconds) is not int or not 10 <= interval_seconds <= 3600
             or type(batch_size) is not int or not 1 <= batch_size <= MAX_BATCH_SIZE):
         raise ValueError("Invalid maintenance configuration.")
     if db.get_bind().dialect.name == "postgresql":
@@ -104,9 +107,10 @@ def _run_due_batch(db: Session, *, interval_seconds: int, batch_size: int) -> Ma
         removed = db.execute(delete(MCPLoginHandoff).where(
             MCPLoginHandoff.id.in_(expired), MCPLoginHandoff.expires_at <= utc_now(),
         )).rowcount
+    audit_removed = cleanup_mcp_security_events(db) if expire_audit else 0
     state.next_due_at = utc_now() + timedelta(seconds=interval_seconds)
     db.flush()
-    return MaintenanceResult(result, removed)
+    return MaintenanceResult(result, removed, audit_removed)
 
 
 def run_maintenance_tick():
@@ -116,13 +120,15 @@ def run_maintenance_tick():
     with SessionLocal() as db:
         try:
             result = _run_due_batch(db, interval_seconds=settings.mcp_maintenance_interval_seconds,
-                                    batch_size=settings.mcp_maintenance_batch_size)
+                                    batch_size=settings.mcp_maintenance_batch_size,
+                                    expire_audit=settings.mcp_audit_retention_dev_enabled)
             db.commit()
         except Exception:
             db.rollback()
             raise
     if result is not None:
-        log_diagnostic_event("mcp_maintenance_completed", outcome="success")
+        log_diagnostic_event("mcp_maintenance_completed", outcome="success",
+                             audit_events_expired=result.audit_events)
     return result
 
 

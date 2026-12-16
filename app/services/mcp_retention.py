@@ -3,7 +3,8 @@
 Not a public endpoint; invoked by the trusted maintenance worker.
 Only a trusted maintenance
 caller may invoke it, using a dedicated bounded transaction per subject. No
-user-facing deletion, browser session cleanup, or audit log deletion.
+user-facing deletion or browser session cleanup. Audit expiration is a
+separate, explicitly enabled maintenance operation.
 """
 from __future__ import annotations
 
@@ -18,11 +19,12 @@ from app.models.mcp_authorization_code import MCPAuthorizationCode as Code
 from app.models.mcp_code_grant import MCPCodeGrant
 from app.models.mcp_consent import MCPConsent
 from app.models.mcp_grant import MCPGrant
+from app.models.mcp_security_event import MCPSecurityEvent
 from app.services.mcp_grants import lock_mcp_grant_subject
 
 from app.services.mcp_security_audit import ActorKind, SecurityEvent, record_mcp_security_event
 
-# Conservative development policy; final audit/retention policy is a release gate.
+# Conservative credential policy; audit expiration is independently gated.
 RETENTION_GRACE = timedelta(hours=24)
 MAX_BATCH_SIZE = 100
 
@@ -107,3 +109,44 @@ def cleanup_mcp_credentials(
             subject_user_id=user_id, affected_count=affected,
         )
     return MCPCleanupResult(consent_count, code_count, grant_count, link_count)
+
+
+# Proposed initial policy for the controlled development fixture. Never
+# expire unfamiliar event types automatically: review their retention first.
+TOOL_AUDIT_RETENTION = timedelta(days=90)
+LIFECYCLE_AUDIT_RETENTION = timedelta(days=365)
+MAX_AUDIT_BATCH_SIZE = 500
+LIFECYCLE_EVENTS = frozenset({
+    SecurityEvent.CONSENT_APPROVED.value, SecurityEvent.CONSENT_DENIED.value,
+    SecurityEvent.CODE_ISSUED.value, SecurityEvent.GRANT_ISSUED.value,
+    SecurityEvent.CODE_REPLAY.value, SecurityEvent.GRANT_REVOKED.value,
+    SecurityEvent.SUBJECT_INVALIDATED.value, SecurityEvent.ACCOUNT_DISABLED.value,
+    SecurityEvent.ACCOUNT_REACTIVATED.value, SecurityEvent.WORKSPACE_ROLE_CHANGED.value,
+    SecurityEvent.WORKSPACE_MEMBERSHIP_REMOVED.value, SecurityEvent.CREDENTIAL_CLEANUP.value,
+})
+
+
+def cleanup_mcp_security_events(db: Session, *, batch_size: int = MAX_AUDIT_BATCH_SIZE) -> int:
+    """Remove at most one batch under the maintenance schedule lock.
+
+    Caller must enforce the separate retention opt-in and commit or roll
+    back. No request-supplied date, identity, or retention duration.
+    This is time-based expiration, not a hard storage quota.
+    """
+    if type(batch_size) is not int or not 1 <= batch_size <= MAX_AUDIT_BATCH_SIZE:
+        raise ValueError("Invalid MCP audit cleanup parameters.")
+    now = utc_now()
+    eligible = or_(
+        (MCPSecurityEvent.event == SecurityEvent.READ_TOOL.value)
+        & (MCPSecurityEvent.created_at < now - TOOL_AUDIT_RETENTION),
+        MCPSecurityEvent.event.in_(LIFECYCLE_EVENTS)
+        & (MCPSecurityEvent.created_at < now - LIFECYCLE_AUDIT_RETENTION),
+    )
+    ids = list(db.scalars(select(MCPSecurityEvent.id).where(eligible)
+                          .order_by(MCPSecurityEvent.created_at, MCPSecurityEvent.id)
+                          .limit(batch_size)))
+    if not ids:
+        return 0
+    return db.execute(delete(MCPSecurityEvent).where(
+        MCPSecurityEvent.id.in_(ids), eligible,
+    ).execution_options(synchronize_session=False)).rowcount

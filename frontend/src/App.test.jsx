@@ -238,6 +238,12 @@ async function renderAtlas() {
   return user
 }
 
+// These end-to-end-style component workflows exercise multiple forms,
+// async mock requests, and real user-event typing. Allow slower local/CI
+// runners to finish the awaited interactions before test teardown.
+// Keep the default timeout for every other test file.
+vi.setConfig({ testTimeout: 15_000 })
+
 describe('Telaryn application smoke tests', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -2054,7 +2060,11 @@ describe('Telaryn application smoke tests', () => {
     createTicket.mockResolvedValue({ ...tickets[0], id: 25, title: 'Hint engine' })
     await user.click(screen.getByRole('button', { name: '+ New Ticket' }))
     const title = screen.getByLabelText('Title')
-    await user.type(title, 'x'.repeat(201))
+    // Paste the boundary value in one user interaction rather than issuing
+    // 201 keystrokes that can outlive the test timeout on slower runners.
+    await user.click(title)
+    await user.paste('x'.repeat(201))
+    expect(title).toHaveValue('x'.repeat(201))
     const input = screen.getByPlaceholderText('Add one subtask, or paste one per line...')
     fireEvent.change(input, { target: { value: '**Define strategy**\n\nDescribe the strategy.\n\n**Implement engine**\n\nBuild the engine.' } })
     await user.click(screen.getByRole('button', { name: 'Add 2 Subtasks' }))
