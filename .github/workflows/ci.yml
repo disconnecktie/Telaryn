@@ -108,6 +108,26 @@ jobs:
           docker compose run --rm backend python -m app.postgres_verification
           docker compose down --volumes
 
+      - name: Verify isolated PostgreSQL MCP fixture over loopback
+        shell: bash
+        run: |
+          export MCP_FIXTURE_APPROVED=yes
+          export MCP_FIXTURE_DB_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          export MCP_FIXTURE_ISSUER=https://mcp-test.example.test
+          export MCP_FIXTURE_CLIENT_ID=synthetic-fixture-ci
+          export MCP_FIXTURE_REDIRECT_URI=https://chatgpt.com/connector/oauth/synthetic-ci
+          export MCP_CI_LOGIN_PASSWORD="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+          echo "::add-mask::$MCP_FIXTURE_DB_PASSWORD"
+          echo "::add-mask::$MCP_CI_LOGIN_PASSWORD"
+          fixture() { docker compose --env-file /dev/null -f compose.mcp-fixture.yaml "$@"; }
+          trap 'fixture down --volumes --remove-orphans' EXIT
+          fixture config --quiet
+          docker tag telaryn-backend:candidate telaryn-mcp-fixture:local
+          fixture up -d --wait mcp-fixture-db
+          fixture run --rm -T -e MCP_CI_LOGIN_PASSWORD mcp-fixture python -c 'import os; from app.core.config import settings; from app.mcp_external_fixture import validate_fixture, seed_synthetic; validate_fixture(settings, os.environ); seed_synthetic(os.environ["MCP_CI_LOGIN_PASSWORD"])'
+          fixture up -d --no-build mcp-fixture
+          python tests/mcp_fixture_smoke.py
+
   mcp-browser:
     name: MCP disposable Chromium smoke
     runs-on: ubuntu-latest
